@@ -23,6 +23,8 @@ export interface Machine extends Snapshot {
   tapes: number;
   states: string[];
   dot: string;
+  export_dot: string;
+  legend: {numbered: boolean; entries: {number: number; from: string; to: string; rules: string[]}[]};
 }
 export type Diagram = Machine | (Snapshot & {valid: false});
 export interface LibraryEntry {filename: string; example: boolean}

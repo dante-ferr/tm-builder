@@ -32,17 +32,76 @@ def rule_lines(definition: MachineDefinition, rules) -> list[str]:
     return lines
 
 
-def machine_diagram(definition: MachineDefinition, labels: str = "auto") -> Digraph:
-    """Build the DOT graph. ``labels`` is ``"numbers"``, ``"text"`` or ``"auto"``."""
+def _connections(definition: MachineDefinition, labels: str = "auto"):
     grouped = defaultdict(list)
     for t in definition.transitions:
         grouped[t.source, t.to].append(t)
-    pairs = list(grouped)
     lines = {pair: rule_lines(definition, rules) for pair, rules in grouped.items()}
     if labels == "auto":
         small = sum(len(v) for v in lines.values()) <= 36 and definition.tapes <= 3
         labels = "text" if small else "numbers"
-    numbers = labels == "numbers"
+    return grouped, lines, labels == "numbers"
+
+
+def edge_legend(definition: MachineDefinition) -> dict:
+    """Numbered connections shown by the diagram; empty entries when labels are written out."""
+    grouped, lines, numbers = _connections(definition)
+    entries = [{"number": n, "from": source, "to": target, "rules": lines[source, target]}
+               for n, (source, target) in enumerate(grouped, 1)] if numbers else []
+    return {"numbered": numbers, "entries": entries}
+
+
+def _legend_table(entries, width: float):
+    """HTML table with the numbered connections, in independent columns about as wide as the diagram."""
+    font = 10
+    sizes = []
+    for n, source, target, rules in entries:
+        head = f"{n}  {source} → {target}"
+        w = max([text_width(head, font + 1) + 6] + [text_width(r, font) + 14 for r in rules]) + 22
+        sizes.append((w, 13.0 * (1 + len(rules)) + 9))
+    total_h = sum(h for _, h in sizes)
+
+    def split(count):
+        target, columns, current, acc = total_h / count, [], [], 0.0
+        for k, (_, h) in enumerate(sizes):
+            if current and acc + h / 2 > target and len(columns) < count - 1:
+                columns.append(current)
+                current, acc = [], 0.0
+            current.append(k)
+            acc += h
+        return columns + [current]
+
+    best = split(1)
+    for count in range(1, len(entries) + 1):
+        columns = split(count)
+        if sum(max(sizes[k][0] for k in col) for col in columns) > width and count > 1:
+            break
+        best = columns
+    outer = ['<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR>']
+    total_w = height = 0.0
+    for col in best:
+        col_w = max(sizes[k][0] for k in col)
+        total_w += col_w
+        height = max(height, sum(sizes[k][1] for k in col))
+        outer.append('<TD VALIGN="TOP"><TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0">')
+        for k in col:
+            n, source, target, rules = entries[k]
+            body = f"<B>{n}</B>  {html_escape(source)} → {html_escape(target)}"
+            body += "".join(f'<BR ALIGN="LEFT"/>{html_escape(rule)}' for rule in rules)
+            outer.append(f'<TR><TD ALIGN="LEFT" VALIGN="TOP" BALIGN="LEFT" WIDTH="{col_w:.0f}" HEIGHT="{sizes[k][1]:.0f}" '
+                         f'FIXEDSIZE="TRUE"><FONT POINT-SIZE="{font}">{body}</FONT></TD></TR>')
+        outer.append("</TABLE></TD>")
+    outer.append("</TR></TABLE>")
+    return "".join(outer), total_w, height
+
+
+def machine_diagram(definition: MachineDefinition, labels: str = "auto", legend: bool = False) -> Digraph:
+    """Build the DOT graph. ``labels`` is ``"numbers"``, ``"text"`` or ``"auto"``.
+
+    ``legend`` appends a table explaining the numbered connections (for exported files).
+    """
+    grouped, lines, numbers = _connections(definition, labels)
+    pairs = list(grouped)
     tag_size = {}
     tag_html = {}
     for n, pair in enumerate(pairs, 1):
@@ -62,7 +121,8 @@ def machine_diagram(definition: MachineDefinition, labels: str = "auto") -> Digr
                 groups=[(name, list(members)) for name, members in definition.groups.items()],
                 edges=pairs, tag_size=tag_size, tag_beside=not numbers)
     layout = build_layout(spec)
-    return _emit(definition, layout, pairs, tag_html, grouped)
+    entries = [(n, a, b, lines[a, b]) for n, (a, b) in enumerate(pairs, 1)] if numbers and legend else []
+    return _emit(definition, layout, pairs, tag_html, grouped, entries)
 
 
 def _flip(point, height):
@@ -105,8 +165,13 @@ def _bezier(points, height, arrow=True):
     return f"e,{_flip(tip, height)} {body}" if arrow else body
 
 
-def _emit(definition, layout: Layout, pairs, tag_html, grouped) -> Digraph:
+def _emit(definition, layout: Layout, pairs, tag_html, grouped, entries=()) -> Digraph:
     height = layout.height
+    table = None
+    if entries:
+        table, table_w, table_h = _legend_table(entries, max(layout.width, 420.0))
+        height += 36 + table_h
+        layout.width = max(layout.width, table_w + 30)
     graph = Digraph("machine")
     graph.attr(layout="nop2", bgcolor="transparent", pad="0.1", bb=f"0,0,{layout.width:.2f},{height:.2f}")
     graph.attr("node", shape="circle", fontname="Helvetica", color=LINE, fixedsize="true")
@@ -137,6 +202,9 @@ def _emit(definition, layout: Layout, pairs, tag_html, grouped) -> Digraph:
         if state not in grouped_states:
             add_state(graph, state)
 
+    if table:
+        graph.node("legend", shape="plaintext", fixedsize="false", label="<" + table + ">", id="legend",
+                   pos=_flip((layout.width / 2, layout.height + 36 + table_h / 2), height))
     start_id = "start_arrow"
     if layout.start:
         graph.node(start_id, shape="point", label="", width="0.04", height="0.04", pos=_flip(layout.start[0], height))

@@ -12,7 +12,7 @@ from tm_builder.diagram import machine_diagram
 def export_diagram(definition: MachineDefinition, target: Path):
     if target.suffix.lower() not in ('.svg', '.dot'):
         raise ValueError('Choose a .svg or .dot output file.')
-    dot = machine_diagram(definition).source
+    dot = machine_diagram(definition, legend=True).source
     if target.suffix.lower() == '.dot':
         rendered = dot
     else:

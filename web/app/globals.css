@@ -334,3 +334,13 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -1px; margin-bottom: 9px
 .graph-editor-handle:focus-visible { outline-offset: -3px; }
 .graph-editor-layer.dragging-editor { transition: none; }
 .graph-editor-layer.dragging-editor .graph-editor-handle { cursor: grabbing; }
+
+#graph .edge.legend-hover path, #graph .edge.legend-hover polygon:first-of-type { stroke: var(--accent); stroke-width: 3; }
+#graph .edge.legend-hover polygon:first-of-type { fill: var(--accent); }
+.graph-connections { position: absolute; top: 10px; right: 10px; bottom: 10px; width: min(340px, 45%); overflow-y: auto; z-index: 2; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel, var(--graph-canvas)); box-shadow: 0 4px 18px rgba(0, 0, 0, .18); font-size: 12px; }
+.graph-connections h3 { margin: 0 0 8px; font-size: 12px; }
+.graph-connections ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.graph-connections li button { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 34px 1fr; width: 100%; padding: 4px 6px; border-radius: 5px; cursor: pointer; }
+.graph-connections li button:hover, .graph-connections li button:focus-visible { background: var(--accent-soft); }
+.graph-connections li b { grid-row: span 99; color: var(--accent); }
+.graph-connections li code { grid-column: 2; font-size: 11px; color: var(--muted); white-space: pre-wrap; }

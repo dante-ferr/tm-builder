@@ -32,6 +32,7 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
   const [editorPosition, setEditorPosition] = useState<{x: number; y: number} | null>(null);
   const [renderError, setRenderError] = useState('');
   const [rendering, setRendering] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(false);
   const stopFollow = useRef(() => p.setFollow(false));
   stopFollow.current = () => p.setFollow(false);
   function positionEditor() {
@@ -166,7 +167,7 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
     positionEditor();
   }, [editorPosition, inlineEditor?.key, inlineEditor?.height]);
   return <section className="graph-panel panel" id="graph-panel" aria-label="State graph">
-    <div className="panel-heading"><div className="panel-title"><Icon name="graph" size={17} /><h2>State graph</h2><span className="subtle">{machine ? `${machine.states.length} states${Object.keys(machine.definition.groups).length ? ` · ${Object.keys(machine.definition.groups).length} ${Object.keys(machine.definition.groups).length === 1 ? 'group' : 'groups'}` : ''} · ${machine.tapes} ${machine.tapes === 1 ? 'tape' : 'tapes'}` : 'Visualization'}</span></div><div className="graph-actions">{tools}<div className="graph-view-tools" role="toolbar" aria-label="Graph view tools"><button className="icon-button" onClick={() => navigation.current?.zoom(.8)} disabled={!svg} aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.zoom(1.25)} disabled={!svg} aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.fit()} disabled={!svg} aria-label="Fit view" title="Fit view"><Icon name="fit" size={16} /></button></div><ExportDialog machine={machine} svg={svg} /></div>{actions}</div>
+    <div className="panel-heading"><div className="panel-title"><Icon name="graph" size={17} /><h2>State graph</h2><span className="subtle">{machine ? `${machine.states.length} states${Object.keys(machine.definition.groups).length ? ` · ${Object.keys(machine.definition.groups).length} ${Object.keys(machine.definition.groups).length === 1 ? 'group' : 'groups'}` : ''} · ${machine.tapes} ${machine.tapes === 1 ? 'tape' : 'tapes'}` : 'Visualization'}</span></div><div className="graph-actions">{tools}<div className="graph-view-tools" role="toolbar" aria-label="Graph view tools"><button className="icon-button" onClick={() => navigation.current?.zoom(.8)} disabled={!svg} aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.zoom(1.25)} disabled={!svg} aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.fit()} disabled={!svg} aria-label="Fit view" title="Fit view"><Icon name="fit" size={16} /></button></div>{machine?.legend.numbered && <button type="button" className="icon-button legend-toggle" aria-pressed={legendOpen} aria-label="Connection legend" title="Connection legend" onClick={() => setLegendOpen(open => !open)}><Icon name="library" size={16} /></button>}<ExportDialog machine={machine} svg={svg} /></div>{actions}</div>
     {settings}
     <div className="graph-stage"><div id="graph" ref={graph} className={`graph-canvas ${addingState ? 'adding-state' : ''}`} onClick={event => {
       if (!addingState || !svg || (event.target as Element).closest('.node, .edge, .cluster, [data-graph-editor]')) return;
@@ -198,6 +199,25 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
           }}><Icon name="grip" size={14} /><span>{inlineEditor.anchor.state ? 'State' : inlineEditor.anchor.from ? 'Transition' : inlineEditor.anchor.group !== undefined ? (inlineEditor.anchor.group ? 'Group' : 'New group') : 'New state'}</span></button>
         <div className="graph-inline-editor">{inlineEditor.content}</div>
       </div>}
+      {svg && machine?.legend.numbered && legendOpen && <aside className="graph-connections" aria-label="Connection legend" data-graph-editor="true" onWheel={event => event.stopPropagation()}>
+        <h3>Connections</h3>
+        <ol>{machine.legend.entries.map(entry => {
+          const id = `#edge_${machine.states.indexOf(entry.from)}_${machine.states.indexOf(entry.to)}`;
+          return <li key={entry.number}><button type="button"
+            onMouseEnter={() => svg.querySelector(id)?.classList.add('legend-hover')}
+            onMouseLeave={() => svg.querySelector(id)?.classList.remove('legend-hover')}
+            onFocus={() => svg.querySelector(id)?.classList.add('legend-hover')}
+            onBlur={() => svg.querySelector(id)?.classList.remove('legend-hover')}
+            onClick={() => {
+              const edge = svg.querySelector<SVGGraphicsElement>(id);
+              if (edge) {const point = centerInSvg(svg, edge.querySelector<SVGGraphicsElement>('text') || edge); navigation.current?.reveal(point.x, point.y);}
+              onEdge?.(entry.from, entry.to);
+            }}>
+            <b>{entry.number}</b><span>{entry.from} → {entry.to}</span>
+            {entry.rules.map((rule, index) => <code key={index}>{rule}</code>)}
+          </button></li>;
+        })}</ol>
+      </aside>}
       {!svg && <div className="graph-empty">{!machine && machineIssue ? <><h3>This machine cannot be shown</h3><p className="machine-issue" role="alert"><span className="issue-label">Machine</span>{machineIssue}</p></> : <><span className="empty-graph"><i>q₀</i><span>→</span><i>q₁</i><span>→</span><i>q₂</i></span><h3>{renderError ? 'Unable to render diagram' : rendering ? 'Drawing your machine…' : 'Everything starts with a state.'}</h3><p>{renderError || (rendering ? 'Arranging states and transitions.' : 'Choose a machine from your library or import a YAML file to explore its transitions.')}</p>{!machine && <span className="empty-hint"><Icon name="library" size={14} />Your machine library is on the left</span>}</>}</div>}
 
     </div>

@@ -205,6 +205,19 @@ class MachineTests(unittest.TestCase):
         self.assertLess(max(width, height) / min(width, height), 6)
         self.assertEqual(dot.count('lp='), dot.count('->') - 1)
 
+    def test_legend_only_for_numbered_connections(self):
+        from tm_builder.diagram import edge_legend
+        copy, _ = parse_definition(SOURCE)
+        self.assertEqual(edge_legend(copy), {'numbered': False, 'entries': []})
+        mt = (Path(__file__).parents[2] / 'data/examples/machines/binary_counter.yaml').read_text()
+        definition, _ = parse_definition(mt)
+        legend = edge_legend(definition)
+        if legend['numbered']:
+            self.assertIn('id=legend', machine_diagram(definition, legend=True).source)
+            self.assertNotIn('id=legend', machine_diagram(definition).source)
+        numbered = machine_diagram(definition, labels='numbers', legend=True).source
+        self.assertIn('id=legend', numbered)
+
     def test_graph_uses_definition_with_safe_node_ids(self):
         definition, _ = parse_definition(SOURCE.replace('copy', 'copy:scan'))
         dot = machine_diagram(definition).source

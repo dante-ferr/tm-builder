@@ -17,7 +17,7 @@ import webbrowser
 
 from tm_builder.definition import DefinitionError, parse_definition
 from tm_builder.editing import edit_yaml, _dump
-from tm_builder.diagram import machine_diagram
+from tm_builder.diagram import edge_legend, machine_diagram
 from tm_builder.inputs import parse_inputs
 from tm_builder.simulation import simulate
 from tm_builder.execution_limits import execution_limits
@@ -148,6 +148,7 @@ class DiagramSource:
             definition, warnings = parse_definition(source)
             self.definition = definition
             result.update(valid=True, name=definition.name, dot=machine_diagram(definition).source,
+                          export_dot=machine_diagram(definition, legend=True).source, legend=edge_legend(definition),
                           model=definition.model, tapes=definition.tapes, states=definition.states,
                           source=source, definition=definition.model_dump(by_alias=True, mode='json', exclude_none=True),
                           diagnostics=[asdict(d) for d in warnings])
