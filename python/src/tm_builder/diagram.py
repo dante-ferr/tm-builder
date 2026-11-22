@@ -28,7 +28,7 @@ def rule_lines(definition: MachineDefinition, rules) -> list[str]:
                 continue
             text = f"{read} → {write}, {move}"
             parts.append(f"{index + 1}: {text}" if definition.tapes > 1 else text)
-        lines.append("  ".join(parts) or "idle")
+        lines.append("  |  ".join(parts) or "idle")
     return lines
 
 
