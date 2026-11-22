@@ -181,7 +181,7 @@ class MachineTests(unittest.TestCase):
         self.assertEqual(ungrouped.groups, {})
         ungrouped_dot = machine_diagram(ungrouped).source
         self.assertNotIn('subgraph', ungrouped_dot)
-        self.assertIn('rankdir=LR', ungrouped_dot)
+        self.assertIn('layout=nop2', ungrouped_dot)
         source = (Path(__file__).parents[2] / 'data/examples/machines/state_groups.yaml').read_text()
         definition, warnings = parse_definition(source)
         self.assertEqual(warnings, [])
@@ -189,12 +189,21 @@ class MachineTests(unittest.TestCase):
         dot = machine_diagram(definition).source
         self.assertIn('subgraph cluster_0', dot)
         self.assertIn('id=group_0', dot)
-        self.assertIn('label=Read', dot)
+        self.assertIn('label=<Read>', dot)
         self.assertIn('subgraph cluster_1', dot)
         self.assert_invalid(source.replace('Read: [scan, step]', 'Read: [scan, missing]'), "Unknown state 'missing'")
         self.assert_invalid(source.replace('Halt: [accept, reject]', 'Halt: [accept, step]'), "already in group 'Read'")
         self.assert_invalid(source.replace('Read: [scan, step]', 'Read: [scan, scan]'), 'listed more than once')
         self.assert_invalid(source.replace('Read: [scan, step]', 'Read: []'), 'at least 1')
+
+    def test_layout_is_compact_and_separates_tags(self):
+        source = (Path(__file__).parents[2] / 'data/examples/machines/binary_counter.yaml').read_text()
+        definition, _ = parse_definition(source)
+        dot = machine_diagram(definition).source
+        self.assertEqual(dot, machine_diagram(definition).source)   # deterministic
+        width, height = map(float, dot.split('bb="0,0,')[1].split('"')[0].split(','))
+        self.assertLess(max(width, height) / min(width, height), 6)
+        self.assertEqual(dot.count('lp='), dot.count('->') - 1)
 
     def test_graph_uses_definition_with_safe_node_ids(self):
         definition, _ = parse_definition(SOURCE.replace('copy', 'copy:scan'))

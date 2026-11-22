@@ -187,6 +187,7 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -1px; margin-bottom: 9px
 #graph .node ellipse[fill="none"] { fill: var(--graph-node-fill, none); }
 #graph .node ellipse[fill="none"] ~ ellipse[fill="none"] { fill: none; }
 #graph [stroke="#64748b"] { stroke: var(--graph-line, #7d8299); }
+#graph [fill="#f4f5fb"] { fill: var(--graph-canvas, #f4f5fb); }
 #graph [fill="#64748b"] { fill: var(--graph-line, #7d8299); }
 #graph [stroke="#d14c49"] { stroke: var(--graph-reject, #c46960); }
 #graph .node ellipse, #graph .edge path, #graph .edge polygon, #graph .node text, #graph .edge text { transition: fill .16s ease, stroke .16s ease, stroke-width .16s ease; }
