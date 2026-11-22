@@ -25,12 +25,12 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
 # Geometry, in points.
-TRACK = 9.0          # distance between parallel wires
-BAND_MARGIN = 10.0    # free space on both sides of the wires of a channel
-CHAN_MIN = 58.0      # channel between two cells: room for arrows and tags
-GAP_MIN = 36.0       # channel between two group boxes
-IN_MIN = 34.0        # channel just inside a group box
-NODE_R = 23.0
+TRACK = 7.0          # distance between parallel wires
+BAND_MARGIN = 6.0    # free space on both sides of the wires of a channel
+CHAN_MIN = 40.0      # channel between two cells: room for arrows and tags
+GAP_MIN = 22.0       # channel between two group boxes
+IN_MIN = 24.0        # channel just inside a group box
+NODE_R = 21.0
 ATTACH = 6.5         # spacing of wires leaving one side of a state
 START_PAD = 38.0     # space left of the start state
 LOOP_H = 34.0        # self-loop height
@@ -711,7 +711,7 @@ def build_layout(spec: Spec) -> Layout:
         r = max(NODE_R, text_width(s) / 2 + 7, ATTACH * math.ceil((degree[s] + 1) / 3) / 2 + 5)
         radius[s] = r + (3 if s in spec.accept else 0)
 
-    cell_w, cell_h = 112.0, 104.0
+    cell_w, cell_h = 92.0, 86.0
     weights: dict[tuple[int, int], int] = defaultdict(int)
     for a, b in edges:
         if home[a] != home[b]:
