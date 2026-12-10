@@ -791,7 +791,10 @@ class Router:
         self.use: dict[int, dict[int, int]] = defaultdict(dict)    # segment -> {edge id: direction sign}
         self.cross_seg: dict[int, int] = defaultdict(int)
         self.through: dict[tuple, int] = defaultdict(int)
-        self.load: dict[tuple, int] = defaultdict(int)
+        # Wires leaving and entering each side of a state. Wires into the same state merge into one lane near it,
+        # so they do not push each other to other sides; every other wire end does.
+        self.out_load: dict[tuple, int] = defaultdict(int)
+        self.in_load: dict[tuple, int] = defaultdict(int)
         self.port_cache = {s: grid.ports(s, loops) for s in grid.cell_of}
         self.paths: dict[Edge, Path] = {}
         self.straight: dict[Edge, list[int]] = {}
@@ -827,7 +830,7 @@ class Router:
         for side, seg in self.port_cache[a].items():
             (i1, j1), (i2, j2), horizontal = g.endpoints(seg)
             half = g.seg_length(seg) / 2
-            base = half + BEND_STUB + PORT_LOAD * self.load[(a, side)]
+            base = half + BEND_STUB + PORT_LOAD * (self.out_load[(a, side)] + self.in_load[(a, side)])
             for (vi, vj), d in (((i2, j2), RIGHT if horizontal else DOWN), ((i1, j1), LEFT if horizontal else UP)):
                 cost = base + self.zone_cost(edge, vi, vj)
                 key = (vi, vj, d)
@@ -859,7 +862,7 @@ class Router:
                 seg_cost = self.usage_cost(edge, seg, sign)
                 if seg in targets:
                     side = targets[seg]
-                    total = cost + turn + seg_cost / 2 + BEND_STUB + PORT_LOAD * self.load[(b, side)]
+                    total = cost + turn + seg_cost / 2 + BEND_STUB + PORT_LOAD * self.out_load[(b, side)]
                     if total < finish[0]:
                         finish = (total, (key, nd, seg, side))
                 total = cost + turn + seg_cost + self.zone_cost(edge, ni, nj)
@@ -893,8 +896,8 @@ class Router:
 
     def add(self, edge: Edge, path: Path, amount: int = 1):
         me = self.id_of[edge]
-        self.load[(edge[0], path.start_side)] += amount
-        self.load[(edge[1], path.end_side)] += amount
+        self.out_load[(edge[0], path.start_side)] += amount
+        self.in_load[(edge[1], path.end_side)] += amount
         for seg, d in self._segments(path):
             if amount > 0:
                 self.use[seg][me] = 1 if d in (RIGHT, DOWN) else -1
