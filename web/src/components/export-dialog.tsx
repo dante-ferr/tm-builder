@@ -53,10 +53,18 @@ export function ExportDialog({machine, svg}: {machine: Machine | null; svg: SVGS
       downloadBlob(new Blob([viz.renderString(machine.export_dot, {format: 'svg'})], {type: 'image/svg+xml'}), `${machine.filename}.svg`);
     } catch (error) {setStatus(errorMessage(error));}
   }
+  async function downloadModules() {
+    if (!machine || !lifetime.current) return;
+    setStatus('Rendering modules…');
+    try {
+      const result = await api.export({...options, format: 'svg-modules', revision: machine.revision, name: basename}, lifetime.current.signal);
+      downloadBlob(result.blob, result.filename); setStatus(`Downloaded ${result.filename}`);
+    } catch (error) {setStatus(errorMessage(error));}
+  }
   return <><button id="export-open" onClick={() => {setStatus(''); dialog.current?.showModal();}}><Icon name="download" size={15} />Export</button>
     <dialog ref={dialog} className="export-dialog" aria-labelledby="export-title"><form onSubmit={event => {event.preventDefault(); void submit();}}>
       <div className="export-heading"><div><p className="eyebrow">TAKE YOUR WORK WITH YOU</p><h2 id="export-title">Export</h2></div><button type="button" className="icon-button" onClick={() => dialog.current?.close()} aria-label="Close export menu"><Icon name="close" /></button></div>
-      <div className="export-actions"><span>State graph</span><button type="button" onClick={() => void downloadSvg()} disabled={!svg || !machine}>Download SVG<Icon name="download" size={15} /></button></div>
+      <div className="export-actions"><span>State graph</span><button type="button" onClick={() => void downloadSvg()} disabled={!svg || !machine}>Download SVG<Icon name="download" size={15} /></button><button type="button" onClick={() => void downloadModules()} disabled={!machine} title="Overview plus one SVG per module, each with its legend">SVG per module (zip)<Icon name="download" size={15} /></button></div>
       <h3>Transition table</h3>
       <fieldset disabled={busy}>
         <label>Machine<select value={source} onChange={event => {setSource(event.target.value); setStatus('');}}><option value="current">Currently selected machine</option><option value="file">Another YAML file…</option></select></label>

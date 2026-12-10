@@ -5,12 +5,15 @@ reads node positions, cluster boxes and edge splines from the DOT file).
 """
 
 from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass
 from html import escape as html_escape
 
 from graphviz import Digraph, escape
 
 from tm_builder.definition import MachineDefinition
-from tm_builder.layout import ARROW, Layout, Spec, build_layout, text_width
+from tm_builder.layout import ARROW, NODE_R, Layout, Spec, build_layout, text_width
+from tm_builder.modules import Module, effective_modules
 
 LINE = "#64748b"
 TAG_FILL = "#f4f5fb"
@@ -46,9 +49,80 @@ def _connections(definition: MachineDefinition, labels: str = "auto"):
 def edge_legend(definition: MachineDefinition) -> dict:
     """Numbered connections shown by the diagram; empty entries when labels are written out."""
     grouped, lines, numbers = _connections(definition)
-    entries = [{"number": n, "from": source, "to": target, "rules": lines[source, target]}
+    states = definition.states
+    entries = [{"number": n, "from": source, "to": target, "rules": lines[source, target],
+                "id": f"edge_{states.index(source)}_{states.index(target)}"}
                for n, (source, target) in enumerate(grouped, 1)] if numbers else []
     return {"numbered": numbers, "entries": entries}
+
+
+# ------------------------------------------------------------------------ module views
+
+
+@dataclass
+class View:
+    """What one diagram shows: states and collapsed modules as nodes, and the links between them."""
+    modules: list[Module]
+    keys: list[str]                                     # node keys: state names or "module:<name>"
+    links: dict[tuple[str, str], list[tuple[str, str]]]  # node pair -> underlying state pairs
+    expanded: list[tuple[int, Module]]                  # modules drawn as boxes, with their index
+    start: str | None
+    numbered_forced: bool
+
+
+def _module_key(name: str) -> str:
+    return "module:" + name
+
+
+def build_view(definition: MachineDefinition, collapsed: Iterable[str] = (), focus: str | None = None) -> View:
+    modules = effective_modules(definition)
+    by_name = {m.name: (i, m) for i, m in enumerate(modules)}
+    if focus is not None and focus not in by_name:
+        raise ValueError(f"Unknown module: {focus}")
+    shut = set(collapsed) & set(by_name)
+    if focus is not None:
+        shut = set(by_name) - {focus}
+    module_of: dict[str, str] = {}
+    for m in modules:
+        for state in m.members:
+            module_of.setdefault(state, m.name)
+
+    def key(state: str) -> str:
+        name = module_of.get(state)
+        return _module_key(name) if name in shut else state
+
+    links: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    seen_pairs = set()
+    for t in definition.transitions:
+        if (t.source, t.to) in seen_pairs:
+            continue
+        seen_pairs.add((t.source, t.to))
+        a, b = key(t.source), key(t.to)
+        if focus is not None and focus not in (module_of.get(t.source), module_of.get(t.to)):
+            continue
+        if a == b and a.startswith("module:"):
+            continue
+        links.setdefault((a, b), []).append((t.source, t.to))
+    wanted: dict[str, None] = {}
+    if focus is None:
+        for state in definition.states:
+            wanted[key(state)] = None
+    else:
+        for state in definition.states:
+            if module_of.get(state) == focus:
+                wanted[state] = None
+        for a, b in links:
+            wanted[a] = wanted[b] = None
+    keys = list(wanted)
+    start = key(definition.start) if definition.start and key(definition.start) in wanted else None
+    expanded = [(i, m) for i, m in enumerate(modules) if m.name not in shut and (focus is None or m.name == focus)]
+    forced = any(len(v) > 1 or k[0].startswith("module:") or k[1].startswith("module:") for k, v in links.items())
+    return View(modules, keys, links, expanded, start, forced)
+
+
+def module_names(definition: MachineDefinition) -> list[dict]:
+    return [{"name": m.name, "states": len(m.members), "auto": m.auto, "index": i}
+            for i, m in enumerate(effective_modules(definition))]
 
 
 def _legend_table(entries, width: float):
@@ -95,13 +169,41 @@ def _legend_table(entries, width: float):
     return "".join(outer), total_w, height
 
 
-def machine_diagram(definition: MachineDefinition, labels: str = "auto", legend: bool = False) -> Digraph:
+def _wrap(text: str, limit: float = 150.0) -> list[str]:
+    lines, current = [], ""
+    for word in text.split():
+        trial = (current + " " + word).strip()
+        if current and text_width(trial, 13) > limit:
+            lines.append(current)
+            current = word
+        else:
+            current = trial
+    return (lines + [current])[:3]
+
+
+def _link_text(view: View, definition: MachineDefinition, lines, pair, pairs_in) -> list[str]:
+    if len(pairs_in) == 1 and not (pair[0].startswith("module:") or pair[1].startswith("module:")):
+        return lines[pairs_in[0]]
+    shown = [f"{a} → {b}" for a, b in pairs_in[:10]]
+    return shown + ([f"+{len(pairs_in) - 10} more"] if len(pairs_in) > 10 else [])
+
+
+def _link_name(key: str) -> str:
+    return key[7:] if key.startswith("module:") else key
+
+
+def machine_diagram(definition: MachineDefinition, labels: str = "auto", legend: bool = False,
+                    collapsed: Iterable[str] = (), focus: str | None = None) -> Digraph:
     """Build the DOT graph. ``labels`` is ``"numbers"``, ``"text"`` or ``"auto"``.
 
     ``legend`` appends a table explaining the numbered connections (for exported files).
+    ``collapsed`` names modules drawn as one node; ``focus`` shows a single module with its neighbours.
     """
     grouped, lines, numbers = _connections(definition, labels)
-    pairs = list(grouped)
+    view = build_view(definition, collapsed, focus)
+    numbers = numbers or view.numbered_forced
+    pairs = list(view.links)
+    texts = {pair: _link_text(view, definition, lines, pair, view.links[pair]) for pair in pairs}
     tag_size = {}
     tag_html = {}
     for n, pair in enumerate(pairs, 1):
@@ -110,19 +212,50 @@ def machine_diagram(definition: MachineDefinition, labels: str = "auto", legend:
             w, h = max(17.0, text_width(text, TAG_SIZE) + 9), 14.0
             tag_html[pair] = f'<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="0" BGCOLOR="{TAG_FILL}" COLOR="{LINE}"><TR><TD WIDTH="{w:.0f}" HEIGHT="{h:.0f}" FIXEDSIZE="TRUE"><FONT POINT-SIZE="{TAG_SIZE}">{text}</FONT></TD></TR></TABLE>'
         else:
-            w = max(text_width(line, 11) for line in lines[pair]) + 10
-            h = len(lines[pair]) * 14.0 + 4
+            w = max(text_width(line, 11) for line in texts[pair]) + 10
+            h = len(texts[pair]) * 14.0 + 4
             rows = "".join(f'<TR><TD ALIGN="LEFT" BALIGN="LEFT" WIDTH="{w:.0f}" HEIGHT="14" FIXEDSIZE="TRUE"><FONT POINT-SIZE="11">{html_escape(line)}</FONT></TD></TR>'
-                           for line in lines[pair])
+                           for line in texts[pair])
             tag_html[pair] = f'<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="{TAG_FILL}">{rows}</TABLE>'
         tag_size[pair] = (w, h)
 
-    spec = Spec(states=list(definition.states), start=definition.start, accept=set(definition.accept),
-                groups=[(name, list(members)) for name, members in definition.groups.items()],
-                edges=pairs, tag_size=tag_size, tag_beside=not numbers)
+    size, rect, captions = {}, set(), {}
+    module_size = {m.name: len(m.members) for m in view.modules}
+    for key in view.keys:
+        if key.startswith("module:"):
+            name = key[7:]
+            captions[key] = _wrap(name)
+            width = 1.12 * max(text_width(line, 13) for line in captions[key] + [f"{module_size[name]} states"])
+            size[key] = (max(56.0, width / 2 + 16), 14.0 * (len(captions[key]) + 1) / 2 + 12)
+            rect.add(key)
+        else:
+            r = max(NODE_R, text_width(key) / 2 + 7) + (3 if key in definition.accept else 0)
+            size[key] = (r, r)
+    known = set(view.keys)
+    spec = Spec(states=view.keys, start=view.start,
+                groups=[(m.name, [s for s in m.members if s in known]) for _, m in view.expanded],
+                edges=pairs, tag_size=tag_size, size=size, rect=rect, tag_beside=not numbers)
     layout = build_layout(spec)
-    entries = [(n, a, b, lines[a, b]) for n, (a, b) in enumerate(pairs, 1)] if numbers and legend else []
-    return _emit(definition, layout, pairs, tag_html, grouped, entries)
+    entries = []
+    if numbers:
+        entries = [(n, _link_name(a), _link_name(b), texts[a, b]) for n, (a, b) in enumerate(pairs, 1)]
+    return _emit(definition, view, layout, pairs, tag_html, captions, module_size, entries if legend else [])
+
+
+def view_legend(definition: MachineDefinition, collapsed: Iterable[str] = (), focus: str | None = None) -> dict:
+    """Legend entries matching ``machine_diagram`` for the same view."""
+    grouped, lines, numbers = _connections(definition)
+    view = build_view(definition, collapsed, focus)
+    if not (numbers or view.numbered_forced):
+        return {"numbered": False, "entries": []}
+    ids = {s: i for i, s in enumerate(definition.states)}
+    entries = []
+    for n, (pair, pairs_in) in enumerate(view.links.items(), 1):
+        plain = not (pair[0].startswith("module:") or pair[1].startswith("module:"))
+        entries.append({"number": n, "from": _link_name(pair[0]), "to": _link_name(pair[1]),
+                        "rules": _link_text(view, definition, lines, pair, pairs_in),
+                        "id": f"edge_{ids[pair[0]]}_{ids[pair[1]]}" if plain else f"link_{n}"})
+    return {"numbered": True, "entries": entries}
 
 
 def _flip(point, height):
@@ -165,7 +298,7 @@ def _bezier(points, height, arrow=True):
     return f"e,{_flip(tip, height)} {body}" if arrow else body
 
 
-def _emit(definition, layout: Layout, pairs, tag_html, grouped, entries=()) -> Digraph:
+def _emit(definition, view: View, layout: Layout, pairs, tag_html, captions, module_size, entries=()) -> Digraph:
     height = layout.height
     table = None
     if entries:
@@ -176,47 +309,62 @@ def _emit(definition, layout: Layout, pairs, tag_html, grouped, entries=()) -> D
     graph.attr(layout="nop2", bgcolor="transparent", pad="0.1", bb=f"0,0,{layout.width:.2f},{height:.2f}")
     graph.attr("node", shape="circle", fontname="Helvetica", color=LINE, fixedsize="true")
     graph.attr("edge", fontname="Helvetica", fontsize=str(TAG_SIZE), color=LINE, arrowsize="0.7")
-    identifiers = {state: f"state_{i}" for i, state in enumerate(definition.states)}
-    members_of = {}
+    module_index = {m.name: i for i, m in enumerate(view.modules)}
+    identifiers = {}
+    for key in view.keys:
+        identifiers[key] = f"module_{module_index[key[7:]]}" if key.startswith("module:") else f"state_{definition.states.index(key)}"
 
-    def add_state(target, state):
-        x, y, r = layout.nodes[state]
-        target.node(identifiers[state], label=escape(state), id=identifiers[state], pos=_flip((x, y), height),
-                    width=f"{2 * r / 72:.3f}", height=f"{2 * r / 72:.3f}",
-                    shape="doublecircle" if state in definition.accept else "circle",
-                    color="#d14c49" if state in definition.reject else LINE)
+    def add_state(target, key):
+        x, y, rw, rh = layout.nodes[key]
+        if key.startswith("module:"):
+            name = key[7:]
+            body = "<BR/>".join(f"<B>{html_escape(line)}</B>" for line in captions[key])
+            label = f'<{body}<BR/><FONT POINT-SIZE="10">{module_size[name]} states</FONT>>'
+            target.node(identifiers[key], label=label, id=identifiers[key], pos=_flip((x, y), height),
+                        width=f"{2 * rw / 72:.3f}", height=f"{2 * rh / 72:.3f}", shape="box",
+                        style="rounded,filled", fillcolor="#e4e7f4", color="#8b93b8", penwidth="1.6",
+                        fontsize="13", fontcolor="#202236")
+            return
+        target.node(identifiers[key], label=escape(key), id=identifiers[key], pos=_flip((x, y), height),
+                    width=f"{2 * rw / 72:.3f}", height=f"{2 * rw / 72:.3f}",
+                    shape="doublecircle" if key in definition.accept else "circle",
+                    color="#d14c49" if key in definition.reject else LINE)
 
     grouped_states = set()
-    for index, (name, x0, y0, x1, y1, centre, label_lines) in enumerate(layout.boxes):
-        members = definition.groups[name]
-        with graph.subgraph(name=f"cluster_{index}") as cluster:
+    boxes = {name: (x0, y0, x1, y1, centre, label_lines) for name, x0, y0, x1, y1, centre, label_lines in layout.boxes}
+    for number, module in view.expanded:
+        if module.name not in boxes:
+            continue
+        x0, y0, x1, y1, centre, label_lines = boxes[module.name]
+        with graph.subgraph(name=f"cluster_{number}") as cluster:
             label = "<" + "<BR/>".join(html_escape(line) for line in label_lines) + ">"
-            cluster.attr(label=label, id=f"group_{index}", labelloc="t",
+            cluster.attr(label=label, id=f"group_{number}", labelloc="t",
                          bb=f"{x0:.2f},{height - y1:.2f},{x1:.2f},{height - y0:.2f}", lp=_flip(centre, height),
                          style="rounded,filled", color="#8b93b8", fillcolor="#e4e7f4",
                          fontname="Helvetica", fontsize="13", fontcolor="#202236", penwidth="1.6")
-            for state in members:
-                add_state(cluster, state)
-                grouped_states.add(state)
-    for state in definition.states:
-        if state not in grouped_states:
-            add_state(graph, state)
+            for key in view.keys:
+                if key in module.members and key not in grouped_states:
+                    add_state(cluster, key)
+                    grouped_states.add(key)
+    for key in view.keys:
+        if key not in grouped_states:
+            add_state(graph, key)
 
     if table:
         graph.node("legend", shape="plaintext", fixedsize="false", label="<" + table + ">", id="legend",
                    pos=_flip((layout.width / 2, layout.height + 36 + table_h / 2), height))
-    start_id = "start_arrow"
     if layout.start:
-        graph.node(start_id, shape="point", label="", width="0.04", height="0.04", pos=_flip(layout.start[0], height))
-        graph.edge(start_id, identifiers[definition.start], pos=_bezier(layout.start, height))
-    for n, pair in enumerate(pairs):
+        graph.node("start_arrow", shape="point", label="", width="0.04", height="0.04", pos=_flip(layout.start[0], height))
+        graph.edge("start_arrow", identifiers[view.start], pos=_bezier(layout.start, height))
+    for n, pair in enumerate(pairs, 1):
         source, target = pair
         if source == target:
             points = layout.loops[source]
             path = f"e,{_flip(points[-1], height)} " + " ".join(_flip(p, height) for p in points[:-1])
         else:
             path = _bezier(layout.wires[pair], height)
+        plain = not (source.startswith("module:") or target.startswith("module:"))
+        edge_id = (f"edge_{definition.states.index(source)}_{definition.states.index(target)}" if plain else f"link_{n}")
         graph.edge(identifiers[source], identifiers[target], label="<" + tag_html[pair] + ">",
-                   lp=_flip(layout.tags[pair], height), pos=path,
-                   id=f"edge_{definition.states.index(source)}_{definition.states.index(target)}")
+                   lp=_flip(layout.tags[pair], height), pos=path, id=edge_id)
     return graph

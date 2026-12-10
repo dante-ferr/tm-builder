@@ -17,7 +17,7 @@ import webbrowser
 
 from tm_builder.definition import DefinitionError, parse_definition
 from tm_builder.editing import edit_yaml, _dump
-from tm_builder.diagram import edge_legend, machine_diagram
+from tm_builder.diagram import edge_legend, machine_diagram, module_names, view_legend
 from tm_builder.inputs import parse_inputs
 from tm_builder.simulation import simulate
 from tm_builder.execution_limits import execution_limits
@@ -148,7 +148,7 @@ class DiagramSource:
             definition, warnings = parse_definition(source)
             self.definition = definition
             result.update(valid=True, name=definition.name, dot=machine_diagram(definition).source,
-                          export_dot=machine_diagram(definition, legend=True).source, legend=edge_legend(definition),
+                          export_dot=machine_diagram(definition, legend=True).source, legend=edge_legend(definition), modules=module_names(definition),
                           model=definition.model, tapes=definition.tapes, states=definition.states,
                           source=source, definition=definition.model_dump(by_alias=True, mode='json', exclude_none=True),
                           diagnostics=[asdict(d) for d in warnings])
@@ -275,6 +275,21 @@ class DiagramSource:
         setup = parse_inputs(setup_text, definition)
         result = simulate(definition, max_steps=data.get('max_steps', 1000), setup=setup)
         return {**result, 'revision': revision, 'model': definition.model}
+
+    def view(self, data):
+        with self.lock:
+            current = self.snapshot()
+            if not current['valid']:
+                raise ValueError('Fix the machine diagnostics first.')
+            if data.get('revision') != current['revision']:
+                raise ValueError('Machine changed; reload the diagram.')
+            definition = self.definition.model_copy(deep=True)
+        collapsed = data.get('collapsed', [])
+        focus = data.get('focus')
+        if not isinstance(collapsed, list) or not all(isinstance(n, str) for n in collapsed) or not (focus is None or isinstance(focus, str)):
+            raise ValueError('Expected a list of module names and an optional focus module.')
+        return {'dot': machine_diagram(definition, collapsed=collapsed, focus=focus).source,
+                'legend': view_legend(definition, collapsed, focus)}
 
     def export(self, data):
         from tm_builder.web_export import export_download
@@ -462,7 +477,7 @@ def create_server(machine_path: Path | None = None, port=8765, workspace: Path |
         def do_POST(self):
             if not self.local_request():
                 return
-            if self.path not in ('/api/buffer', '/api/simulate', '/api/machine', '/api/export', '/api/edit', '/api/history', '/api/create', '/api/open-workspace'):
+            if self.path not in ('/api/buffer', '/api/simulate', '/api/machine', '/api/export', '/api/view', '/api/edit', '/api/history', '/api/create', '/api/open-workspace'):
                 self.respond({'error': 'Not found'}, 404)
                 return
             try:
@@ -483,6 +498,9 @@ def create_server(machine_path: Path | None = None, port=8765, workspace: Path |
                     return
                 if self.path == '/api/edit':
                     self.respond(source.edit(data))
+                    return
+                if self.path == '/api/view':
+                    self.respond(source.view(data))
                     return
                 if self.path == '/api/export':
                     body, mime, filename = source.export(data)

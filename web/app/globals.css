@@ -344,3 +344,8 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -1px; margin-bottom: 9px
 .graph-connections li button:hover, .graph-connections li button:focus-visible { background: var(--accent-soft); }
 .graph-connections li b { grid-row: span 99; color: var(--accent); }
 .graph-connections li code { grid-column: 2; font-size: 11px; color: var(--muted); white-space: pre-wrap; }
+
+#graph .collapsible { cursor: zoom-in; }
+#graph .cluster.collapsible { cursor: zoom-out; }
+.text-button { height: 28px; padding: 0 9px; border: 1px solid var(--line, #d1d5db); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.text-button[aria-pressed="true"] { border-color: var(--accent, #2563eb); color: var(--accent, #2563eb); }

@@ -1,4 +1,4 @@
-import type {Diagram, ExecutionLimits, ExportOptions, Library, MachineDefinition, MachineSource, Trace} from './types';
+import type {Diagram, ExecutionLimits, ExportOptions, Library, Machine, MachineDefinition, MachineSource, Trace} from './types';
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.';
@@ -22,6 +22,7 @@ export const api = {
   diagram: (signal: AbortSignal) => json<Diagram>('diagram', signal),
   history: (revision: string, direction: 'undo' | 'redo', signal: AbortSignal) => json<Diagram>('history', signal, {revision, direction}),
   create: (name: string, filename: string, signal: AbortSignal) => json<Diagram>('create', signal, {name, filename}),
+  view: (revision: string, collapsed: string[], signal: AbortSignal) => json<{dot: string; legend: Machine['legend']}>('view', signal, {revision, collapsed}),
   edit: (revision: string, changes: Partial<MachineDefinition>, signal: AbortSignal) => json<Diagram>('edit', signal, {revision, changes}),
   library: (signal: AbortSignal) => json<Library>('library', signal),
   openWorkspace: (signal: AbortSignal) => json<{opened: boolean}>('open-workspace', signal, {}),

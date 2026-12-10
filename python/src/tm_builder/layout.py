@@ -55,12 +55,13 @@ Point = tuple[float, float]
 
 @dataclass
 class Spec:
-    states: list[str]
-    start: str
-    accept: set[str]
-    groups: list[tuple[str, list[str]]]
+    states: list[str]                           # node keys
+    start: str | None
+    groups: list[tuple[str, list[str]]]         # expanded modules, drawn as boxes
     edges: list[Edge]                           # distinct (source, target) pairs
     tag_size: dict[Edge, tuple[float, float]]
+    size: dict[str, tuple[float, float]]        # base half width and half height per node
+    rect: set[str] = field(default_factory=set)  # rectangular nodes (collapsed modules); others are circles
     tag_beside: bool = False                    # place tags next to wires instead of on them
 
 
@@ -68,7 +69,7 @@ class Spec:
 class Layout:
     width: float
     height: float
-    nodes: dict[str, tuple[float, float, float]]                   # centre x, y and radius
+    nodes: dict[str, tuple[float, float, float, float]]            # centre x, y, half width, half height
     boxes: list[tuple[str, float, float, float, float, Point, list[str]]]   # name, bbox, label centre, label lines
     wires: dict[Edge, list[Point]]
     tags: dict[Edge, Point]
@@ -95,6 +96,8 @@ class Block:
     shape: tuple[int, int] = (1, 1)
     origin: tuple[int, int] = (0, 0)       # first cell (row, column) in the global grid
     cells: dict[str, tuple[int, int]] = field(default_factory=dict)
+    shapes: list[tuple[int, int]] = field(default_factory=list)       # candidate shapes (rows, columns)
+    fixed: dict[tuple[int, int], dict[str, tuple[int, int]]] = field(default_factory=dict)   # flow layouts per shape
 
 
 def _shapes(n: int) -> list[tuple[int, int]]:
@@ -121,8 +124,8 @@ def _flow_order(spec: Spec, home: dict[str, int], count: int) -> list[int]:
         if a != b:
             adjacent[a].append(b)
     order: list[int] = []
-    seen = {spec.start}
-    queue: deque[str] = deque([spec.start])
+    seen = {spec.start} if spec.start else set()
+    queue: deque[str] = deque([spec.start] if spec.start else [])
     pending = deque(spec.states)
     while queue or len(seen) < len(spec.states):
         if not queue:
@@ -144,7 +147,7 @@ def _plan_blocks(blocks: list[Block], weights: dict[tuple[int, int], int], order
                  cell_w: float, cell_h: float, overhead: float) -> tuple[list[int], list[int], dict[int, tuple[int, int]]]:
     """Place blocks on a grid. Returns row heights, column widths (in cells) and (row, col) per block."""
     count = len(blocks)
-    candidates = [_shapes(len(b.members)) for b in blocks]
+    candidates = [b.shapes or _shapes(len(b.members)) for b in blocks]
 
     def layout_of(assign: list[int], choice: list[int], rows: int, columns: int):
         row_h, col_w, where = [0] * rows, [0] * columns, {}
@@ -241,7 +244,8 @@ def _cell_cost(dr: int, dc: int) -> float:
 
 
 def _assign_cells(block: Block, internal: dict[str, list[str]], external: dict[str, list[tuple[float, float]]],
-                  rng: random.Random, seed: list[str], pull: tuple[float, float] | None, start: str) -> None:
+                  rng: random.Random, seed: list[str], pull: tuple[float, float] | None, start: str | None,
+                  effort: float = 1.0) -> None:
     rows, cols = block.shape
     r0, c0 = block.origin
     cells = [(r0 + r, c0 + c) for r in range(rows) for c in range(cols)]
@@ -265,7 +269,7 @@ def _assign_cells(block: Block, internal: dict[str, list[str]], external: dict[s
             total += 0.6 * (abs(cell[0] - pull[0]) + abs(cell[1] - pull[1]))
         return total
 
-    iterations = min(40000, 350 * n + 500) if n > 1 else 0
+    iterations = int(min(40000, 350 * n + 500) * effort) if n > 1 else 0
     for step in range(iterations):
         temperature = 1.6 * (1 - step / iterations) ** 2 + 0.01
         state = members[rng.randrange(n)]
@@ -289,6 +293,129 @@ def _assign_cells(block: Block, internal: dict[str, list[str]], external: dict[s
             else:
                 position[state], position[other] = origin, target
     block.cells = position
+
+
+def _pair_cost(cells: dict[str, tuple[int, int]], pairs: list[tuple[str, str]]) -> float:
+    return sum(_cell_cost(cells[a][0] - cells[b][0], cells[a][1] - cells[b][1]) for a, b in pairs)
+
+
+def _snake_candidates(members: list[str], internal: dict[str, list[str]], roots: list[str],
+                      cell_w: float, cell_h: float):
+    """Chain order laid in rows that alternate direction. Returns (options, coverage) where coverage is the
+    share of internal links joining neighbours in the chain: near 1 means a regular, repeated structure."""
+    n = len(members)
+    index = {s: i for i, s in enumerate(members)}
+    inside = set(members)
+    raw = {s: sorted({t for t in internal[s] if t in inside and t != s}, key=index.get) for s in members}
+    # A state linked to a large share of the module (a common exit or sink) is not part of the chain.
+    hubs = [s for s in members if len(raw[s]) > max(6, 0.4 * n)]
+    chain = [s for s in members if s not in hubs]
+    adjacent = {s: [t for t in raw[s] if t not in hubs] for s in chain}
+    pairs = {frozenset((a, b)) for a in chain for b in adjacent[a]}
+    if len(chain) < 6 or not pairs:
+        return [], 0.0
+    start = min([r for r in roots if r in adjacent] or chain, key=lambda s: (len(adjacent[s]), index[s]))
+    order, seen = [start], {start}
+    while len(order) < len(chain):
+        here = order[-1]
+        ahead = [t for t in adjacent[here] if t not in seen]
+        if not ahead:
+            ahead = [t for s in reversed(order) for t in adjacent[s] if t not in seen][:1] or [next(s for s in chain if s not in seen)]
+        nxt = min(ahead, key=lambda t: (len(adjacent[t]), index[t]))
+        order.append(nxt)
+        seen.add(nxt)
+    order += hubs
+    position = {s: i for i, s in enumerate(order)}
+    near = sum(1 for p in pairs if abs(position[min(p, key=position.get)] - position[max(p, key=position.get)]) == 1)
+    coverage = near / len(pairs)
+    options = []
+    for width in range(2, n + 1):
+        rows = -(-n // width)
+        if rows * width - n >= width or (rows == 1 and n > 7):
+            continue
+        cells = {}
+        for k, s in enumerate(order):
+            r, c = divmod(k, width)
+            cells[s] = (r, c if r % 2 == 0 else width - 1 - c)
+        aspect = width * cell_w / (rows * cell_h)
+        options.append((abs(math.log(aspect / 1.5)) + 0.05 * (rows * width - n), (rows, width), cells))
+    options.sort(key=lambda o: o[0])
+    return [(shape, cells) for _, shape, cells in options[:3]], coverage
+
+
+def _flow_candidates(members: list[str], successors: dict[str, list[str]], roots: list[str],
+                     cell_w: float, cell_h: float) -> list[tuple[tuple[int, int], dict[str, tuple[int, int]], float]]:
+    """Layered left-to-right layouts wrapped into bands. Returns (shape, cells, score) best first."""
+    inside = set(members)
+    follow = {s: [t for t in successors.get(s, ()) if t in inside and t != s] for s in members}
+    # Depth-first search: reverse post-order, back edges removed.
+    state: dict[str, int] = {}
+    order: list[str] = []
+    back: set[tuple[str, str]] = set()
+    for root in [r for r in roots if r in inside] + members:
+        if root in state:
+            continue
+        stack = [(root, iter(follow[root]))]
+        state[root] = 1
+        while stack:
+            node, children = stack[-1]
+            for child in children:
+                if child not in state:
+                    state[child] = 1
+                    stack.append((child, iter(follow[child])))
+                    break
+                if state[child] == 1:
+                    back.add((node, child))
+            else:
+                state[node] = 2
+                order.append(node)
+                stack.pop()
+    order.reverse()
+    layer = {s: 0 for s in members}
+    for node in order:
+        for child in follow[node]:
+            if (node, child) not in back:
+                layer[child] = max(layer[child], layer[node] + 1)
+    depth = max(layer.values()) + 1
+    layers: list[list[str]] = [[] for _ in range(depth)]
+    for s in order:
+        layers[layer[s]].append(s)
+    predecessors: dict[str, list[str]] = {s: [] for s in members}
+    for a in members:
+        for b in follow[a]:
+            predecessors[b].append(a)
+    for _ in range(4):
+        for sweep, neighbours in ((range(1, depth), predecessors), (range(depth - 2, -1, -1), follow)):
+            for k in sweep:
+                rank = {s: i for i, s in enumerate(layers[k + (-1 if neighbours is predecessors else 1)])}
+                keys = {}
+                for position, s in enumerate(layers[k]):
+                    ranks = [rank[t] for t in neighbours[s] if t in rank]
+                    keys[s] = sum(ranks) / len(ranks) if ranks else position
+                layers[k].sort(key=keys.__getitem__)
+    pairs = [(a, b) for a in members for b in follow[a]]
+    found = []
+    for width in range(1, depth + 1):
+        cells, row = {}, 0
+        for band in range(0, depth, width):
+            chunk = layers[band:band + width]
+            height = max((len(c) for c in chunk), default=1)
+            for col, members_in in enumerate(chunk):
+                top = (height - len(members_in)) // 2
+                for k, s in enumerate(members_in):
+                    cells[s] = (row + top + k, col)
+            row += height
+        shape = (row, min(width, depth))
+        aspect = shape[1] * cell_w / (shape[0] * cell_h)
+        score = _pair_cost(cells, pairs) + 1.2 * len(members) ** 0.5 * abs(math.log(aspect / 1.5)) * 2
+        found.append((score, shape, cells))
+    found.sort(key=lambda item: item[0])
+    result, shapes = [], set()
+    for score, shape, cells in found:
+        if shape not in shapes and len(result) < 3:
+            shapes.add(shape)
+            result.append((shape, cells, _pair_cost(cells, pairs)))
+    return result
 
 
 # ---------------------------------------------------------------------------- lattice
@@ -350,7 +477,7 @@ class Grid:
     """Cells, channel lines and the segment graph used for routing."""
 
     def __init__(self, spec: Spec, blocks: list[Block], total_rows: int, total_cols: int,
-                 cell_of: dict[str, tuple[int, int]], loops: set[str], radius: dict[str, float]):
+                 cell_of: dict[str, tuple[int, int]], loops: set[str], size: dict[str, tuple[float, float]]):
         self.spec, self.blocks = spec, blocks
         self.loop_states = loops
         self.boxed = [b for b in blocks if b.boxed]
@@ -365,8 +492,8 @@ class Grid:
         self.row_pad = [0.0] * total_rows
         self.col_pad = [0.0] * total_cols
         for s, (r, c) in cell_of.items():
-            self.row_r[r] = max(self.row_r[r], radius[s])
-            self.col_r[c] = max(self.col_r[c], radius[s])
+            self.col_r[c] = max(self.col_r[c], size[s][0])
+            self.row_r[r] = max(self.row_r[r], size[s][1])
             if s in loops:
                 self.row_pad[r] = max(self.row_pad[r], 0.8 * LOOP_H + spec.tag_size[(s, s)][1] + 12)
             if s == spec.start:
@@ -700,18 +827,64 @@ def build_layout(spec: Spec) -> Layout:
     home = {s: b.index for b in blocks for s in b.members}
     edges = list(spec.edges)
     id_of = {e: n for n, e in enumerate(edges)}
-    loops = {a for a, b in edges if a == b}
+    loops = {a for a, b in edges if a == b and a not in spec.rect}
     degree: dict[str, int] = defaultdict(int)
     for a, b in edges:
         if a != b:
             degree[a] += 1
             degree[b] += 1
-    radius = {}
+    size: dict[str, tuple[float, float]] = {}
     for s in states:
-        r = max(NODE_R, text_width(s) / 2 + 7, ATTACH * math.ceil((degree[s] + 1) / 3) / 2 + 5)
-        radius[s] = r + (3 if s in spec.accept else 0)
+        rw, rh = spec.size[s]
+        if s in spec.rect:
+            size[s] = (rw, max(rh, ATTACH * math.ceil((degree[s] + 1) / 2) / 2 + 6))
+        else:
+            r = max(rw, ATTACH * math.ceil((degree[s] + 1) / 3) / 2 + 5)
+            size[s] = (r, r)
 
     cell_w, cell_h = 92.0, 86.0
+    internal: dict[str, list[str]] = {s: [] for s in states}
+    external: dict[str, list[str]] = {s: [] for s in states}
+    directed: dict[str, list[str]] = {s: [] for s in states}
+    entered: set[str] = set()
+    for a, b in edges:
+        if a != b:
+            target = internal if home[a] == home[b] else external
+            target[a].append(b)
+            target[b].append(a)
+            if home[a] == home[b]:
+                directed[a].append(b)
+            else:
+                entered.add(b)
+    if spec.start:
+        entered.add(spec.start)
+
+    # Choose, for every module, between a flow layout and a folded grid.
+    use_flow: set[int] = set()
+    rng_probe = random.Random(5)
+    for b in blocks:
+        n = len(b.members)
+        if n <= 2:
+            continue
+        roots = [s for s in b.members if s in entered] or b.members[:1]
+        chain, coverage = _snake_candidates(b.members, internal, roots, cell_w, cell_h)
+        if chain and coverage >= 0.8:
+            use_flow.add(b.index)
+            b.shapes = [shape for shape, _ in chain]
+            b.fixed = dict(chain)
+            continue
+        options = _flow_candidates(b.members, directed, roots, cell_w, cell_h)
+        flow_shape, _, flow_cost = options[0]
+        pairs = [(x, y) for x in b.members for y in directed[x]]
+        probe = Block(b.name, b.members, b.index, b.boxed, shape=flow_shape)
+        _assign_cells(probe, {s: internal[s] for s in b.members}, {s: [] for s in b.members}, rng_probe,
+                      list(b.members), None, None, effort=0.4)
+        grid_cost = _pair_cost(probe.cells, pairs)
+        if flow_cost <= 1.25 * grid_cost + 1:
+            use_flow.add(b.index)
+            b.shapes = [shape for shape, _, _ in options]
+            b.fixed = {shape: cells for shape, cells, _ in options}
+
     weights: dict[tuple[int, int], int] = defaultdict(int)
     for a, b in edges:
         if home[a] != home[b]:
@@ -734,21 +907,20 @@ def build_layout(spec: Spec) -> Layout:
             b.label = lines + [current]
 
     # Cell assignment, refined while looking at where the other blocks ended up.
-    internal: dict[str, list[str]] = {s: [] for s in states}
-    external: dict[str, list[str]] = {s: [] for s in states}
-    for a, b in edges:
-        if a != b:
-            target = internal if home[a] == home[b] else external
-            target[a].append(b)
-            target[b].append(a)
     where_cell: dict[str, tuple[float, float]] = {}
     for b in blocks:
         centre = (b.origin[0] + (b.shape[0] - 1) / 2, b.origin[1] + (b.shape[1] - 1) / 2)
         for s in b.members:
             where_cell[s] = centre
-    start_block = blocks[home[spec.start]]
+    for b in blocks:
+        if b.index in use_flow:
+            b.cells = {s: (b.origin[0] + r, b.origin[1] + c) for s, (r, c) in b.fixed[b.shape].items()}
+            where_cell.update(b.cells)
+    start_block = blocks[home[spec.start]] if spec.start else None
     for _ in range(3):
         for b in blocks:
+            if b.index in use_flow:
+                continue
             seen, seed = set(), []
             roots = [s for s in b.members if s == spec.start or any(home[o] != b.index for o in external[s])]
             queue = deque(roots or b.members[:1])
@@ -770,10 +942,10 @@ def build_layout(spec: Spec) -> Layout:
             where_cell.update(b.cells)
     cell_of = {s: (int(c[0]), int(c[1])) for s, c in where_cell.items()}
 
-    grid = Grid(spec, blocks, sum(row_h), sum(col_w), cell_of, loops, radius)
+    grid = Grid(spec, blocks, sum(row_h), sum(col_w), cell_of, loops, size)
     router = Router(grid, loops, id_of, home)
     router.route_all()
-    return _assemble(spec, grid, router, radius, loops, id_of)
+    return _assemble(spec, grid, router, size, loops, id_of)
 
 
 # ------------------------------------------------------------------------ geometry
@@ -829,7 +1001,7 @@ def _assign_tracks(grid: Grid, runs_by_edge: dict[Edge, list[Run]], id_of: dict[
         (grid.hlines if axis == 0 else grid.vlines)[index].tracks = len(tracks)
 
 
-def _assemble(spec: Spec, grid: Grid, router: Router, radius, loops, id_of) -> Layout:
+def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Layout:
     runs_by_edge = _runs(grid, router)
     _assign_tracks(grid, runs_by_edge, id_of)
     if spec.tag_beside:
@@ -853,12 +1025,18 @@ def _assemble(spec: Spec, grid: Grid, router: Router, radius, loops, id_of) -> L
     for s, (r, c) in grid.cell_of.items():
         x = grid.col_span[c][0] + grid.col_pad[c] + grid.col_r[c]
         y = grid.row_span[r][0] + grid.row_pad[r] + grid.row_r[r]
-        nodes[s] = (x, y, radius[s])
+        nodes[s] = (x, y, size[s][0], size[s][1])
 
-    def on_circle(state: str, side: int, offset: float) -> Point:
-        cx, cy, r = nodes[state]
-        offset = max(-r + 0.5, min(r - 0.5, offset))
-        depth = math.sqrt(max(r * r - offset * offset, 0.0))
+    def on_edge(state: str, side: int, offset: float) -> Point:
+        cx, cy, rw, rh = nodes[state]
+        if state in spec.rect:
+            if side in (LEFT, RIGHT):
+                offset = max(-rh + 5, min(rh - 5, offset))
+                return (cx - rw if side == LEFT else cx + rw, cy + offset)
+            offset = max(-rw + 8, min(rw - 8, offset))
+            return (cx + offset, cy - rh if side == UP else cy + rh)
+        offset = max(-rw + 0.5, min(rw - 0.5, offset))
+        depth = math.sqrt(max(rw * rw - offset * offset, 0.0))
         if side == LEFT:
             return (cx - depth, cy + offset)
         if side == RIGHT:
@@ -892,7 +1070,8 @@ def _assemble(spec: Spec, grid: Grid, router: Router, radius, loops, id_of) -> L
 
     attach: dict[tuple[str, Edge], Point] = {}
     for (state, side), items in ends.items():
-        cx, cy, r = nodes[state]
+        cx, cy, rw, rh = nodes[state]
+        half = rh if side in (LEFT, RIGHT) else rw
         negative, middle, positive = [], [], []
         for role, edge, run, toward_negative in items:
             if run is None:
@@ -907,9 +1086,9 @@ def _assemble(spec: Spec, grid: Grid, router: Router, radius, loops, id_of) -> L
         order = [(e, role) for _, role, e in negative] + [(e, role) for _, role, e in middle] + [(e, role) for _, role, e in positive]
         centre = len(negative) + (len(middle) - 1) / 2 if middle else (len(order) - 1) / 2
         extent = max(centre, len(order) - 1 - centre, 0.5)
-        spacing = min(ATTACH, 0.78 * r / extent)
+        spacing = min(ATTACH, 0.8 * half / extent)
         for k, (edge, role) in enumerate(order):
-            attach[(role, edge)] = on_circle(state, side, (k - centre) * spacing)
+            attach[(role, edge)] = on_edge(state, side, (k - centre) * spacing)
 
     wires: dict[Edge, list[Point]] = {}
     for edge in router.straight:
@@ -941,7 +1120,7 @@ def _assemble(spec: Spec, grid: Grid, router: Router, radius, loops, id_of) -> L
 
     loop_paths: dict[str, list[Point]] = {}
     for s in loops:
-        cx, cy, r = nodes[s]
+        cx, cy, r, _ = nodes[s]
         left_angle, right_angle = math.radians(126), math.radians(54)
         a = (cx + r * math.cos(left_angle), cy - r * math.sin(left_angle))
         b = (cx + r * math.cos(right_angle), cy - r * math.sin(right_angle))
@@ -1006,13 +1185,16 @@ def _place_labels_and_tags(spec: Spec, layout: Layout, grid: Grid, loops: set[st
         segments.add(p[0] - 1, p[1] - 1, q[0] + 1, q[1] + 1, "start")
     solid = _Index()
     round_nodes = _Index()
-    for s, (x, y, r) in nodes.items():
-        round_nodes.add(x - r, y - r, x + r, y + r, s)
+    for s, (x, y, rw, rh) in nodes.items():
+        round_nodes.add(x - rw, y - rh, x + rw, y + rh, s)
 
     def node_hits(x0, y0, x1, y1) -> int:
         count = 0
         for _, _, _, _, s in round_nodes.hits(x0, y0, x1, y1):
-            cx, cy, r = nodes[s]
+            if s in spec.rect:
+                count += 1
+                continue
+            cx, cy, r, _ = nodes[s]
             dx = max(x0 - cx, 0, cx - x1)
             dy = max(y0 - cy, 0, cy - y1)
             if dx * dx + dy * dy < (r + 1) ** 2:

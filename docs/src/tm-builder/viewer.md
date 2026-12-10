@@ -43,3 +43,11 @@ Valid machines can run forever. The checker validates syntax and machine
 structure. It cannot solve the halting problem. Reaching a step or search limit
 reports **Limit reached** (`RUNNING`). That result is not a rejection or a proof
 of an infinite computation. There is no unbounded execution mode.
+
+## Modules
+
+Groups defined in the YAML are *modules*. When more than 30 states are left outside every group, the viewer also splits them into consecutive “Section” modules, cut where the fewest transitions cross (a view only; the YAML is not changed).
+
+- **Overview** shows every module as one node with only the links between modules; **All states** shows everything.
+- Double-click a module node to expand it, or a module's box to collapse it.
+- Export → **SVG per module (zip)**, or `tm-builder graph MACHINE --split --output DIR`, writes `00-overview.svg` (how the modules connect) plus one SVG per module with its neighbours and its own connection legend.

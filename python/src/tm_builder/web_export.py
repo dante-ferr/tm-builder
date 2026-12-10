@@ -10,8 +10,22 @@ from tm_builder.definition import MachineDefinition
 from tm_builder.table import export_table
 
 
+def export_modules_zip(definition: MachineDefinition, filename: str):
+    from tm_builder.export import export_modules
+    default = re.sub(r'[^A-Za-z0-9_.-]+', '-', Path(filename).stem).strip('._-') or 'machine'
+    with tempfile.TemporaryDirectory(prefix='tm-builder-download-') as directory:
+        files = export_modules(definition, Path(directory) / default)
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            for path in files:
+                archive.write(path, f'{default}/{path.name}')
+        return buffer.getvalue(), 'application/zip', f'{default}-modules.zip'
+
+
 def export_download(definition: MachineDefinition, filename: str, options: dict):
     format = options.get('format', 'image')
+    if format == 'svg-modules':
+        return export_modules_zip(definition, filename)
     style = options.get('style', 'readable')
     language = options.get('language', 'english')
     layout = options.get('layout', 'split')

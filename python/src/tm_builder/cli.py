@@ -30,6 +30,8 @@ def main() -> None:
             cmd.add_argument("--max-steps", type=int, default=1000)
         if name == "graph":
             cmd.add_argument("--output", default="output/machine.svg")
+            cmd.add_argument("--split", action="store_true",
+                             help="Write an overview plus one SVG per module (with legends) into the --output directory")
         if name == "table":
             cmd.add_argument("--output", help="Output path (extension must match format)")
             cmd.add_argument("--format", choices=("csv", "image", "tex"))
@@ -98,7 +100,7 @@ def main() -> None:
                 print(json.dumps(result["configuration"], indent=2))
             elif args.command == "graph":
                 from tm_builder.export import export_diagram
-                print(export_diagram(definition, Path(args.output)))
+                print(export_diagram(definition, Path(args.output), split=args.split))
             elif args.command == "table":
                 from tm_builder.table import export_table
                 format = args.format or (None if args.output else "image")

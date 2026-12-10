@@ -218,6 +218,27 @@ class MachineTests(unittest.TestCase):
         numbered = machine_diagram(definition, labels='numbers', legend=True).source
         self.assertIn('id=legend', numbered)
 
+    def test_modules_collapse_focus_and_auto_sections(self):
+        import yaml
+        from tm_builder.diagram import module_names, view_legend
+        from tm_builder.modules import effective_modules
+        data = yaml.safe_load(SOURCE)
+        data['groups'] = {'Scan': list(parse_definition(SOURCE)[0].states[:2])}
+        definition, _ = parse_definition(yaml.safe_dump(data, sort_keys=False))
+        self.assertEqual([m['name'] for m in module_names(definition)], ['Scan'])
+        overview = machine_diagram(definition, collapsed=['Scan']).source
+        self.assertIn('id=module_0', overview)
+        self.assertNotIn('cluster_0', overview)
+        expanded = machine_diagram(definition).source
+        self.assertIn('id=group_0', expanded)
+        self.assertEqual(view_legend(definition, ['Scan'])['numbered'], 'link_1' in overview or 'id=link_' in overview)
+        focus = machine_diagram(definition, focus='Scan', legend=True).source
+        self.assertIn('id=group_0', focus)
+        with self.assertRaises(ValueError):
+            machine_diagram(definition, focus='Nope')
+        small, _ = parse_definition(SOURCE)
+        self.assertEqual(effective_modules(small), [])
+
     def test_graph_uses_definition_with_safe_node_ids(self):
         definition, _ = parse_definition(SOURCE.replace('copy', 'copy:scan'))
         dot = machine_diagram(definition).source

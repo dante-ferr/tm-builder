@@ -1,7 +1,7 @@
 'use client';
 import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
 import {mountGraphNavigation} from '../graph-navigation';
-import {errorMessage} from '../lib/api';
+import {api, errorMessage} from '../lib/api';
 import {boundsInSvg, centerInSvg} from '../lib/graph-geometry';
 import type {Machine} from '../lib/types';
 import type {PlaybackController} from '../hooks/use-playback';
@@ -33,6 +33,19 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
   const [renderError, setRenderError] = useState('');
   const [rendering, setRendering] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [view, setView] = useState<{key: string; dot: string; legend: Machine['legend']} | null>(null);
+  const viewKey = machine ? `${machine.revision}|${collapsed.join('\0')}` : '';
+  const shown = !machine ? null : !collapsed.length ? {dot: machine.dot, legend: machine.legend} : view?.key === viewKey ? view : null;
+  useEffect(() => {setCollapsed([]);}, [machine?.path]);
+  useEffect(() => {
+    if (!machine || !collapsed.length) return;
+    const controller = new AbortController();
+    api.view(machine.revision, collapsed, controller.signal)
+      .then(result => setView({key: viewKey, ...result}))
+      .catch(error => {if (!controller.signal.aborted) setRenderError(errorMessage(error));});
+    return () => controller.abort();
+  }, [machine, collapsed, viewKey]);
   const stopFollow = useRef(() => p.setFollow(false));
   stopFollow.current = () => p.setFollow(false);
   function positionEditor() {
@@ -76,11 +89,11 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
   useEffect(() => {
     let disposed = false;
     setSvg(null); setRenderError(''); graph.current?.replaceChildren();
-    if (!machine) {setRendering(false); return;}
+    if (!machine || !shown) {setRendering(Boolean(machine)); return;}
     setRendering(true);
     import('@viz-js/viz').then(module => module.instance()).then(viz => {
       if (disposed) return;
-      const diagram = viz.renderSVGElement(machine.dot);
+      const diagram = viz.renderSVGElement(shown.dot);
       diagram.setAttribute('role', 'group'); diagram.setAttribute('aria-label', 'Machine state graph');
       graph.current?.replaceChildren(diagram);
       navigation.current?.setDiagram(diagram, {fit: previousMachinePath.current !== machine.path});
@@ -89,7 +102,7 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
     }).catch(error => {if (!disposed) setRenderError(errorMessage(error));})
       .finally(() => {if (!disposed) setRendering(false);});
     return () => {disposed = true;};
-  }, [machine]);
+  }, [machine, shown?.dot]);
   useEffect(() => {
     if (!svg || !machine) return;
     svg.querySelectorAll('.active-state, .active-rule').forEach(node => node.classList.remove('active-state', 'active-rule'));
@@ -131,6 +144,24 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
     };
   }, [svg, machine, onState, onEdge, onGroup, selectedState, selectedGroup]);
   useEffect(() => {
+    if (!svg || !machine) return;
+    const controller = new AbortController();
+    for (const node of svg.querySelectorAll<SVGGElement>('.node, .cluster')) {
+      const module = node.id.match(/^module_(\d+)$/), group = node.id.match(/^group_(\d+)$/);
+      const target = machine.modules[Number((module || group)?.[1])];
+      if (!target) continue;
+      node.classList.add('collapsible');
+      const title = module ? `Double-click to expand ${target.name}` : `Double-click to collapse ${target.name}`;
+      node.querySelector('title')?.remove();
+      const label = document.createElementNS('http://www.w3.org/2000/svg', 'title'); label.textContent = title; node.prepend(label);
+      node.addEventListener('dblclick', event => {
+        event.stopPropagation();
+        setCollapsed(current => module ? current.filter(name => name !== target.name) : [...new Set([...current, target.name])]);
+      }, {signal: controller.signal});
+    }
+    return () => controller.abort();
+  }, [svg, machine]);
+  useEffect(() => {
     setEditorPosition(null);
     if (!svg || !machine || !inlineEditor) return;
     const {anchor, height} = inlineEditor;
@@ -167,7 +198,7 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
     positionEditor();
   }, [editorPosition, inlineEditor?.key, inlineEditor?.height]);
   return <section className="graph-panel panel" id="graph-panel" aria-label="State graph">
-    <div className="panel-heading"><div className="panel-title"><Icon name="graph" size={17} /><h2>State graph</h2><span className="subtle">{machine ? `${machine.states.length} states${Object.keys(machine.definition.groups).length ? ` · ${Object.keys(machine.definition.groups).length} ${Object.keys(machine.definition.groups).length === 1 ? 'group' : 'groups'}` : ''} · ${machine.tapes} ${machine.tapes === 1 ? 'tape' : 'tapes'}` : 'Visualization'}</span></div><div className="graph-actions">{tools}<div className="graph-view-tools" role="toolbar" aria-label="Graph view tools"><button className="icon-button" onClick={() => navigation.current?.zoom(.8)} disabled={!svg} aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.zoom(1.25)} disabled={!svg} aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.fit()} disabled={!svg} aria-label="Fit view" title="Fit view"><Icon name="fit" size={16} /></button></div>{machine?.legend.numbered && <button type="button" className="icon-button legend-toggle" aria-pressed={legendOpen} aria-label="Connection legend" title="Connection legend" onClick={() => setLegendOpen(open => !open)}><Icon name="library" size={16} /></button>}<ExportDialog machine={machine} svg={svg} /></div>{actions}</div>
+    <div className="panel-heading"><div className="panel-title"><Icon name="graph" size={17} /><h2>State graph</h2><span className="subtle">{machine ? `${machine.states.length} states${Object.keys(machine.definition.groups).length ? ` · ${Object.keys(machine.definition.groups).length} ${Object.keys(machine.definition.groups).length === 1 ? 'group' : 'groups'}` : ''} · ${machine.tapes} ${machine.tapes === 1 ? 'tape' : 'tapes'}` : 'Visualization'}</span></div><div className="graph-actions">{tools}<div className="graph-view-tools" role="toolbar" aria-label="Graph view tools"><button className="icon-button" onClick={() => navigation.current?.zoom(.8)} disabled={!svg} aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.zoom(1.25)} disabled={!svg} aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.fit()} disabled={!svg} aria-label="Fit view" title="Fit view"><Icon name="fit" size={16} /></button></div>{machine && machine.modules.length > 1 && <><button type="button" className="text-button" aria-pressed={collapsed.length === machine.modules.length} title="Show every module as one node" onClick={() => setCollapsed(machine.modules.map(m => m.name))}>Overview</button><button type="button" className="text-button" aria-pressed={!collapsed.length} title="Show every state" onClick={() => setCollapsed([])}>All states</button></>}{shown?.legend.numbered && <button type="button" className="icon-button legend-toggle" aria-pressed={legendOpen} aria-label="Connection legend" title="Connection legend" onClick={() => setLegendOpen(open => !open)}><Icon name="library" size={16} /></button>}<ExportDialog machine={machine} svg={svg} /></div>{actions}</div>
     {settings}
     <div className="graph-stage"><div id="graph" ref={graph} className={`graph-canvas ${addingState ? 'adding-state' : ''}`} onClick={event => {
       if (!addingState || !svg || (event.target as Element).closest('.node, .edge, .cluster, [data-graph-editor]')) return;
@@ -199,10 +230,10 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
           }}><Icon name="grip" size={14} /><span>{inlineEditor.anchor.state ? 'State' : inlineEditor.anchor.from ? 'Transition' : inlineEditor.anchor.group !== undefined ? (inlineEditor.anchor.group ? 'Group' : 'New group') : 'New state'}</span></button>
         <div className="graph-inline-editor">{inlineEditor.content}</div>
       </div>}
-      {svg && machine?.legend.numbered && legendOpen && <aside className="graph-connections" aria-label="Connection legend" data-graph-editor="true" onWheel={event => event.stopPropagation()}>
+      {svg && shown?.legend.numbered && legendOpen && <aside className="graph-connections" aria-label="Connection legend" data-graph-editor="true" onWheel={event => event.stopPropagation()}>
         <h3>Connections</h3>
-        <ol>{machine.legend.entries.map(entry => {
-          const id = `#edge_${machine.states.indexOf(entry.from)}_${machine.states.indexOf(entry.to)}`;
+        <ol>{shown!.legend.entries.map(entry => {
+          const id = `#${entry.id}`;
           return <li key={entry.number}><button type="button"
             onMouseEnter={() => svg.querySelector(id)?.classList.add('legend-hover')}
             onMouseLeave={() => svg.querySelector(id)?.classList.remove('legend-hover')}
@@ -211,7 +242,7 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
             onClick={() => {
               const edge = svg.querySelector<SVGGraphicsElement>(id);
               if (edge) {const point = centerInSvg(svg, edge.querySelector<SVGGraphicsElement>('text') || edge); navigation.current?.reveal(point.x, point.y);}
-              onEdge?.(entry.from, entry.to);
+              if (entry.id.startsWith('edge_')) onEdge?.(entry.from, entry.to);
             }}>
             <b>{entry.number}</b><span>{entry.from} → {entry.to}</span>
             {entry.rules.map((rule, index) => <code key={index}>{rule}</code>)}

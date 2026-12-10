@@ -24,7 +24,8 @@ export interface Machine extends Snapshot {
   states: string[];
   dot: string;
   export_dot: string;
-  legend: {numbered: boolean; entries: {number: number; from: string; to: string; rules: string[]}[]};
+  modules: {name: string; states: number; auto: boolean; index: number}[];
+  legend: {numbered: boolean; entries: {number: number; from: string; to: string; rules: string[]; id: string}[]};
 }
 export type Diagram = Machine | (Snapshot & {valid: false});
 export interface LibraryEntry {filename: string; example: boolean}
@@ -57,7 +58,7 @@ export interface Trace {
   timeline?: TimelineIndex;
 }
 export interface ExportOptions {
-  format: 'image' | 'csv' | 'tex';
+  format: 'image' | 'csv' | 'tex' | 'svg-modules';
   style: 'readable' | 'formal';
   language: 'english' | 'portuguese';
   layout: 'split' | 'long';
