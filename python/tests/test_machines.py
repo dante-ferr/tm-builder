@@ -205,6 +205,57 @@ class MachineTests(unittest.TestCase):
         self.assertLess(max(width, height) / min(width, height), 6)
         self.assertEqual(dot.count('lp='), dot.count('->') - 1)
 
+    def test_wires_to_different_states_never_share_a_segment(self):
+        from tm_builder import layout
+        states = [f'q{i}' for i in range(8)] + ['hub', 'out', 'done']
+        rules = [{'from': f'q{i}', 'tapes': [['1', '1', 'R']], 'to': f'q{i + 1}'} for i in range(7)]
+        rules += [{'from': f'q{i}', 'tapes': [['0', '0', 'R']], 'to': 'out'} for i in range(8)]
+        rules += [{'from': 'hub', 'tapes': [['1', '1', 'R']], 'to': s} for s in states[:8]]
+        rules += [{'from': 'out', 'tapes': [['_', '_', 'S']], 'to': 'done'}, {'from': 'q7', 'tapes': [['_', '_', 'S']], 'to': 'hub'}]
+        source = yaml.safe_dump({'name': 'Bundles', 'model': 'nondeterministic', 'tapes': 1, 'blank': '_', 'input_alphabet': ['0', '1'],
+                                 'tape_alphabet': ['0', '1', '_'], 'states': states, 'start': 'q0',
+                                 'accept': ['done'], 'reject': [], 'groups': {'Chain': states[:8]}, 'transitions': rules})
+        definition, _ = parse_definition(source)
+        captured = []
+        original = layout.build_layout
+        try:
+            import tm_builder.diagram as diagram
+            diagram.build_layout = lambda spec: captured.append(original(spec)) or captured[-1]
+            machine_diagram(definition)
+        finally:
+            diagram.build_layout = original
+        pieces = []
+        for edge, points in captured[0].wires.items():
+            for p, q in zip(points, points[1:]):
+                axis = 0 if abs(p[1] - q[1]) < 1e-6 else 1
+                pieces.append((axis, round(p[1 - axis], 2), min(p[axis], q[axis]), max(p[axis], q[axis]), edge[1]))
+        for k, a in enumerate(pieces):
+            for b in pieces[k + 1:]:
+                if a[:2] == b[:2] and a[4] != b[4]:
+                    self.assertLessEqual(min(a[3], b[3]) - max(a[2], b[2]), 1.0, (a, b))
+
+    def test_branching_module_lays_paths_out_as_rows(self):
+        from tm_builder.layout import _path_rows
+        main = [f'a{i}' for i in range(7)]
+        side = ['b0', 'b1']
+        members = main + side
+        directed = {s: [] for s in members}
+        for x, y in list(zip(main, main[1:])) + [('a1', 'b0'), ('b0', 'b1'), ('b1', 'a5')]:
+            directed[x].append(y)
+        internal = {s: [] for s in members}
+        for x, targets in directed.items():
+            for y in targets:
+                internal[x].append(y)
+                internal[y].append(x)
+        options = _path_rows(members, internal, directed, ['a0'], 92.0, 86.0)
+        shape, cells = next(option for option in options if option[0][1] == 7)
+        self.assertEqual([cells[s] for s in main], [(0, c) for c in range(7)])
+        rows = {cells[s][0] for s in side}
+        self.assertEqual(len(rows), 1)
+        self.assertNotEqual(rows, {0})
+        columns = [cells[s][1] for s in side]
+        self.assertEqual(columns, list(range(columns[0], columns[0] + 2)))
+
     def test_legend_only_for_numbered_connections(self):
         from tm_builder.diagram import edge_legend
         copy, _ = parse_definition(SOURCE)

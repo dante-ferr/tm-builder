@@ -8,7 +8,8 @@ The pipeline is deterministic and pure Python:
    neighbours (chains and rings fold into compact shapes).
 3. The cell grid is wrapped by *channels*: lanes between rows and columns.
    Every transition is routed along channels with right angles. Transitions
-   that share a source or a target may share a lane (a bundle).
+   that share a target may share a lane (a bundle); wires heading to different
+   states never overlap.
 4. Lanes are split into tracks, channels get exactly as wide as they need, and
    transition tags are placed on the wires without covering anything else.
 
@@ -28,7 +29,8 @@ from dataclasses import dataclass, field
 TRACK = 7.0          # distance between parallel wires
 BAND_MARGIN = 6.0    # free space on both sides of the wires of a channel
 CHAN_MIN = 40.0      # channel between two cells: room for arrows and tags
-GAP_MIN = 22.0       # channel between two group boxes
+GAP_MIN = 22.0       # margin around the diagram
+MODULE_GAP = 76.0    # channel between two group boxes, or a box and loose states
 IN_MIN = 24.0        # channel just inside a group box
 NODE_R = 21.0
 ATTACH = 6.5         # spacing of wires leaving one side of a state
@@ -307,8 +309,7 @@ def _snake_candidates(members: list[str], internal: dict[str, list[str]], roots:
     index = {s: i for i, s in enumerate(members)}
     inside = set(members)
     raw = {s: sorted({t for t in internal[s] if t in inside and t != s}, key=index.get) for s in members}
-    # A state linked to a large share of the module (a common exit or sink) is not part of the chain.
-    hubs = [s for s in members if len(raw[s]) > max(6, 0.4 * n)]
+    hubs = _hubs(members, raw)
     chain = [s for s in members if s not in hubs]
     adjacent = {s: [t for t in raw[s] if t not in hubs] for s in chain}
     pairs = {frozenset((a, b)) for a in chain for b in adjacent[a]}
@@ -343,16 +344,12 @@ def _snake_candidates(members: list[str], internal: dict[str, list[str]], roots:
     return [(shape, cells) for _, shape, cells in options[:3]], coverage
 
 
-def _flow_candidates(members: list[str], successors: dict[str, list[str]], roots: list[str],
-                     cell_w: float, cell_h: float) -> list[tuple[tuple[int, int], dict[str, tuple[int, int]], float]]:
-    """Layered left-to-right layouts wrapped into bands. Returns (shape, cells, score) best first."""
-    inside = set(members)
-    follow = {s: [t for t in successors.get(s, ()) if t in inside and t != s] for s in members}
-    # Depth-first search: reverse post-order, back edges removed.
+def _acyclic_order(members: list[str], follow: dict[str, list[str]], roots: list[str]):
+    """Depth-first search from the roots: a topological order and the back edges that close cycles."""
     state: dict[str, int] = {}
     order: list[str] = []
     back: set[tuple[str, str]] = set()
-    for root in [r for r in roots if r in inside] + members:
+    for root in [r for r in roots if r in follow] + members:
         if root in state:
             continue
         stack = [(root, iter(follow[root]))]
@@ -371,6 +368,127 @@ def _flow_candidates(members: list[str], successors: dict[str, list[str]], roots
                 order.append(node)
                 stack.pop()
     order.reverse()
+    return order, back
+
+
+def _hubs(members: list[str], links: dict[str, set[str]]) -> list[str]:
+    """States linked to a large share of the module (a common exit or sink): not part of any path."""
+    n = len(members)
+    return [s for s in members if len(links[s]) > max(6, 0.4 * n)]
+
+
+def _path_rows(members: list[str], internal: dict[str, list[str]], directed: dict[str, list[str]],
+               roots: list[str], cell_w: float, cell_h: float) -> list[tuple[tuple[int, int], dict[str, tuple[int, int]]]]:
+    """Longest paths as straight rows read left to right. The main path comes first; every other path gets a row
+    next to the states it leaves from or rejoins. Paths longer than the row width fold back (zigzag). Hubs go in a
+    row of their own below. Returns up to three (shape, cells), best first."""
+    inside = set(members)
+    links = {s: {t for t in internal[s] if t in inside and t != s} for s in members}
+    hubs = _hubs(members, links)
+    body = [s for s in members if s not in hubs]
+    if not body:
+        return []
+    follow = {s: [t for t in directed.get(s, ()) if t in inside and t != s and t not in hubs] for s in body}
+    order, back = _acyclic_order(body, follow, roots)
+    rank = {s: i for i, s in enumerate(order)}
+    before: dict[str, list[str]] = {s: [] for s in body}
+    for a in body:
+        for b in follow[a]:
+            if (a, b) not in back:
+                before[b].append(a)
+    paths: list[list[str]] = []
+    left = set(body)
+    while left:
+        best: dict[str, tuple[int, str | None]] = {}
+        for s in order:
+            if s in left:
+                best[s] = max([(best[p][0] + 1, p) for p in before[s] if p in left] + [(1, None)],
+                              key=lambda item: (item[0], -rank[item[1]] if item[1] else 0))
+        end = min(left, key=lambda s: (-best[s][0], rank[s]))
+        path = [end]
+        while best[path[-1]][1] is not None:
+            path.append(best[path[-1]][1])
+        path.reverse()
+        paths.append(path)
+        left -= set(path)
+
+    pairs = {frozenset((a, b)) for a in members for b in links[a]}
+    pairs = [tuple(p) for p in pairs]
+    longest = len(paths[0])
+    widths = sorted({min(longest, w) for w in (5, 7, 9)} | ({longest} if longest <= 12 else set()))
+    found = []
+    for width in widths:
+        cells = _place_paths(paths, hubs, links, width)
+        rows_used = sorted({r for r, _ in cells.values()})
+        cols_used = sorted({c for _, c in cells.values()})
+        cells = {s: (rows_used.index(r), cols_used.index(c)) for s, (r, c) in cells.items()}
+        shape = (len(rows_used), len(cols_used))
+        aspect = shape[1] * cell_w / (shape[0] * cell_h)
+        cost = _pair_cost(cells, pairs)
+        found.append((cost + 0.6 * len(members) ** 0.5 * abs(math.log(aspect / 1.5)), cost, shape, cells))
+    found.sort(key=lambda item: item[0])
+    limit = 1.15 * min(item[1] for item in found) + 2
+    result, shapes = [], set()
+    for _, cost, shape, cells in found:
+        if shape not in shapes and cost <= limit and len(result) < 3:
+            shapes.add(shape)
+            result.append((shape, cells))
+    return result
+
+
+def _place_paths(paths: list[list[str]], hubs: list[str], links: dict[str, set[str]],
+                 width: int) -> dict[str, tuple[int, int]]:
+    where: dict[str, tuple[int, int]] = {}
+    taken: set[tuple[int, int]] = set()
+
+    def trace(r: int, c: int, length: int) -> list[tuple[int, int]]:
+        cells, d = [], 1
+        for _ in range(length):
+            cells.append((r, c))
+            if 0 <= c + d < width:
+                c += d
+            else:
+                r, d = r + 1, -d
+        return cells
+
+    def cost(states: list[str], cells: list[tuple[int, int]]) -> float:
+        total = 0.0
+        for s, (r, c) in zip(states, cells):
+            for t in links[s]:
+                if t in where:
+                    total += _cell_cost(r - where[t][0], c - where[t][1])
+        return total + 0.4 * cells[0][0]
+
+    for path in paths:
+        bottom = max((r for r, _ in taken), default=-1)
+        starts = range(width - len(path) + 1) if len(path) <= width else (0,)
+        options = []
+        for r in range(bottom + 2):
+            for c in starts:
+                cells = trace(r, c, len(path))
+                if not taken.intersection(cells):
+                    options.append((cost(path, cells), r, c, cells))
+        _, _, _, cells = min(options, key=lambda item: item[:3])
+        for s, cell in zip(path, cells):
+            where[s] = cell
+            taken.add(cell)
+    row = max((r for r, _ in taken), default=-1) + 1
+    for hub in hubs:
+        while all((row, c) in taken for c in range(width)):
+            row += 1
+        free = [c for c in range(width) if (row, c) not in taken]
+        c = min(free, key=lambda c: (cost([hub], [(row, c)]), c))
+        where[hub] = (row, c)
+        taken.add((row, c))
+    return where
+
+
+def _flow_candidates(members: list[str], successors: dict[str, list[str]], roots: list[str],
+                     cell_w: float, cell_h: float) -> list[tuple[tuple[int, int], dict[str, tuple[int, int]], float]]:
+    """Layered left-to-right layouts wrapped into bands. Returns (shape, cells, score) best first."""
+    inside = set(members)
+    follow = {s: [t for t in successors.get(s, ()) if t in inside and t != s] for s in members}
+    order, back = _acyclic_order(members, follow, roots)
     layer = {s: 0 for s in members}
     for node in order:
         for child in follow[node]:
@@ -428,6 +546,7 @@ class Line:
     boundary: int
     pad: float = 0.0     # reserved on the outer side for group labels
     extra: float = 0.0   # additional minimum width, e.g. for text labels
+    outer: bool = False  # first or last line of the axis
     id: int = 0
     tracks: int = 0
     lo: float = 0.0
@@ -439,7 +558,8 @@ class Line:
 
     @property
     def minimum(self) -> float:
-        return {"chan": CHAN_MIN, "gap": GAP_MIN, "in": IN_MIN}[self.kind] + self.pad + self.extra
+        gap = GAP_MIN if self.outer else MODULE_GAP
+        return {"chan": CHAN_MIN, "gap": gap, "in": IN_MIN}[self.kind] + self.pad + self.extra
 
     def width(self) -> float:
         if not self.tracks:
@@ -466,11 +586,12 @@ class Run:
     lo: float
     hi: float
     track: int = 0
+    stubs: list[tuple[float, int]] = field(default_factory=list)   # (position, -1 state before line / +1 after)
 
 
 def compatible(a: Edge, b: Edge) -> bool:
-    """Wires that share a source (fan-out) or a target (fan-in) may overlap."""
-    return a != b and (a[0] == b[0] or a[1] == b[1])
+    """Only wires into the same state (fan-in) may overlap: a shared lane then still has one destination."""
+    return a != b and a[1] == b[1]
 
 
 class Grid:
@@ -527,7 +648,7 @@ class Grid:
             if bottoms:
                 group.append(Line(axis, "in", k))
             if k in (0, total) or tops or bottoms:
-                group.append(Line(axis, "gap", k))
+                group.append(Line(axis, "gap", k, outer=k in (0, total)))
             if tops:
                 pad = max(len(b.label) * LABEL_LINE + 8 for b in tops) if axis == 0 else 0.0
                 group.append(Line(axis, "in", k, pad=pad))
@@ -859,7 +980,7 @@ def build_layout(spec: Spec) -> Layout:
     if spec.start:
         entered.add(spec.start)
 
-    # Choose, for every module, between a flow layout and a folded grid.
+    # Choose, for every module: a folded chain, rows of paths, or (small modules) a flow layout or a folded grid.
     use_flow: set[int] = set()
     rng_probe = random.Random(5)
     for b in blocks:
@@ -873,6 +994,13 @@ def build_layout(spec: Spec) -> Layout:
             b.shapes = [shape for shape, _ in chain]
             b.fixed = dict(chain)
             continue
+        if n >= 6:
+            rows = _path_rows(b.members, internal, directed, roots, cell_w, cell_h)
+            if rows:
+                use_flow.add(b.index)
+                b.shapes = [shape for shape, _ in rows]
+                b.fixed = dict(rows)
+                continue
         options = _flow_candidates(b.members, directed, roots, cell_w, cell_h)
         flow_shape, _, flow_cost = options[0]
         pairs = [(x, y) for x in b.members for y in directed[x]]
@@ -975,8 +1103,70 @@ def _runs(grid: Grid, router: Router) -> dict[Edge, list[Run]]:
                 run.lo, run.hi = min(run.lo, begin, end), max(run.hi, begin, end)
             else:
                 runs.append(Run(edge, axis, line, min(begin, end), max(begin, end)))
+        # Where the wire leaves or enters its state; a state attached on its right or bottom side lies before the line.
+        first, last = moves[0], moves[-1]
+        runs[0].stubs.append((_port_middle(grid, first[0]), -1 if path.start_side in (RIGHT, DOWN) else 1))
+        runs[-1].stubs.append((_port_middle(grid, last[0]), -1 if path.end_side in (RIGHT, DOWN) else 1))
         result[edge] = runs
     return result
+
+
+def _port_middle(grid: Grid, seg: int) -> float:
+    if seg < grid.hseg_count:
+        return seg % (grid.vn - 1) + 0.5
+    return (seg - grid.hseg_count) % (grid.hn - 1) + 0.5
+
+
+def _order_tracks(tracks: list[list[Run]]) -> list[list[Run]]:
+    """Put tracks with a stub to the state before the line ahead of tracks with a stub, at the same spot, to the
+    state after it. Otherwise the two stubs (both at the height of their states' centres) run over each other.
+    A run that makes the constraints contradictory moves to a track of its own."""
+    tracks = [list(members) for members in tracks]
+    for _ in range(sum(len(members) for members in tracks)):
+        order, involved = _try_order(tracks)
+        if order is not None:
+            return [tracks[t] for t in order]
+        movable = [(m.hi - m.lo, t, m) for t, members in enumerate(tracks) if len(members) > 1
+                   for m in members if id(m) in involved]
+        if not movable:
+            break
+        _, t, run = min(movable, key=lambda item: (item[0], item[1]))
+        tracks[t].remove(run)
+        tracks.append([run])
+    return tracks
+
+
+def _try_order(tracks: list[list[Run]]):
+    at: dict[float, list[tuple[int, int, Run]]] = defaultdict(list)
+    for t, members in enumerate(tracks):
+        for m in members:
+            for position, side in m.stubs:
+                at[position].append((t, side, m))
+    after: dict[int, set[int]] = defaultdict(set)
+    involved: set = set()
+    for ends in at.values():
+        for t, side, m in ends:
+            for u, other, n in ends:
+                if side < 0 < other and t != u:
+                    after[t].add(u)
+                    involved.update((id(m), id(n)))
+    if not after:
+        return list(range(len(tracks))), involved
+    blocked = [0] * len(tracks)
+    for t, later in after.items():
+        for u in later:
+            blocked[u] += 1
+    ready = [t for t in range(len(tracks)) if not blocked[t]]
+    heapq.heapify(ready)
+    order = []
+    while ready:
+        t = heapq.heappop(ready)
+        order.append(t)
+        for u in after.get(t, ()):
+            blocked[u] -= 1
+            if not blocked[u]:
+                heapq.heappush(ready, u)
+    return (order if len(order) == len(tracks) else None), involved
 
 
 def _assign_tracks(grid: Grid, runs_by_edge: dict[Edge, list[Run]], id_of: dict[Edge, int]) -> None:
@@ -997,13 +1187,36 @@ def _assign_tracks(grid: Grid, runs_by_edge: dict[Edge, list[Run]], id_of: dict[
                     break
             else:
                 tracks.append([run])
-                run.track = len(tracks) - 1
+        tracks = _order_tracks(tracks)
+        for t, members in enumerate(tracks):
+            for m in members:
+                m.track = t
         (grid.hlines if axis == 0 else grid.vlines)[index].tracks = len(tracks)
+
+
+def _stub_nudges(router: Router, runs_by_edge: dict[Edge, list[Run]]) -> dict[tuple[str, int], float]:
+    """Sideways shifts for stubs that would still run over each other: two wires crossing the same channel in
+    opposite directions cannot both have the near track at both ends."""
+    at: dict[tuple, list[tuple[int, int, str, int]]] = defaultdict(list)
+    for edge, path in router.paths.items():
+        runs = runs_by_edge[edge]
+        for run, (position, lean), state, side in ((runs[0], runs[0].stubs[0], edge[0], path.start_side),
+                                                   (runs[-1], runs[-1].stubs[-1], edge[1], path.end_side)):
+            at[(run.axis, run.line, position)].append((lean, run.track, state, side))
+    nudge: dict[tuple[str, int], float] = {}
+    for ends in at.values():
+        for lean, track, state, side in ends:
+            for other_lean, other_track, other_state, other_side in ends:
+                if lean < 0 < other_lean and track > other_track:
+                    nudge[(state, side)] = -TRACK / 2
+                    nudge[(other_state, other_side)] = TRACK / 2
+    return nudge
 
 
 def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Layout:
     runs_by_edge = _runs(grid, router)
     _assign_tracks(grid, runs_by_edge, id_of)
+    nudge = _stub_nudges(router, runs_by_edge)
     if spec.tag_beside:
         for edge in router.straight:
             (ra, ca), (rb, cb) = grid.cell_of[edge[0]], grid.cell_of[edge[1]]
@@ -1088,7 +1301,7 @@ def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Lay
         extent = max(centre, len(order) - 1 - centre, 0.5)
         spacing = min(ATTACH, 0.8 * half / extent)
         for k, (edge, role) in enumerate(order):
-            attach[(role, edge)] = on_edge(state, side, (k - centre) * spacing)
+            attach[(role, edge)] = on_edge(state, side, (k - centre) * spacing + nudge.get((state, side), 0.0))
 
     wires: dict[Edge, list[Point]] = {}
     for edge in router.straight:
