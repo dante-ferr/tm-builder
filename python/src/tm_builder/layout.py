@@ -26,14 +26,16 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
 # Geometry, in points.
-TRACK = 7.0          # distance between parallel wires
-BAND_MARGIN = 6.0    # free space on both sides of the wires of a channel
+WIRE_GAP = 10.0      # least distance between two parallel wires (lanes, and wire ends on a side of a state)
+BORDER_GAP = 14.0    # least distance between a wire and a module border
+TRACK = WIRE_GAP     # distance between neighbouring lanes
+BAND_MARGIN = 6.0    # free space between the outer lanes of a channel and the states beside it
 CHAN_MIN = 40.0      # channel between two cells: room for arrows and tags
 GAP_MIN = 22.0       # margin around the diagram
 MODULE_GAP = 76.0    # channel between two group boxes, or a box and loose states
 IN_MIN = 24.0        # channel just inside a group box
 NODE_R = 21.0
-ATTACH = 6.5         # spacing of wires leaving one side of a state
+ATTACH = 6.5         # wire spacing assumed when sizing states before routing; they grow later if needed
 START_PAD = 38.0     # space left of the start state
 LOOP_H = 34.0        # self-loop height
 ARROW = 7.0          # arrowhead length used by the DOT writer
@@ -561,10 +563,15 @@ class Line:
         gap = GAP_MIN if self.outer else MODULE_GAP
         return {"chan": CHAN_MIN, "gap": gap, "in": IN_MIN}[self.kind] + self.pad + self.extra
 
+    @property
+    def margin(self) -> float:
+        """Space between the outer lanes and the edges of the line; ``in`` and ``gap`` lines touch a module border."""
+        return BORDER_GAP if self.kind in ("in", "gap") else BAND_MARGIN + TRACK / 2
+
     def width(self) -> float:
         if not self.tracks:
             return self.minimum
-        return max(self.minimum, 2 * BAND_MARGIN + self.tracks * TRACK + self.pad)
+        return max(self.minimum, 2 * self.margin + (self.tracks - 1) * TRACK + self.pad)
 
 
 @dataclass
@@ -612,9 +619,8 @@ class Grid:
         self.col_r = [NODE_R] * total_cols
         self.row_pad = [0.0] * total_rows
         self.col_pad = [0.0] * total_cols
+        self.fit(size)
         for s, (r, c) in cell_of.items():
-            self.col_r[c] = max(self.col_r[c], size[s][0])
-            self.row_r[r] = max(self.row_r[r], size[s][1])
             if s in loops:
                 self.row_pad[r] = max(self.row_pad[r], 0.8 * LOOP_H + spec.tag_size[(s, s)][1] + 12)
             if s == spec.start:
@@ -659,6 +665,11 @@ class Grid:
         for i, line in enumerate(flat):
             line.id = i
         return groups, flat
+
+    def fit(self, size: dict[str, tuple[float, float]]):
+        for s, (r, c) in self.cell_of.items():
+            self.col_r[c] = max(self.col_r[c], size[s][0])
+            self.row_r[r] = max(self.row_r[r], size[s][1])
 
     def layout_axes(self):
         """Assign coordinates from the current track counts."""
@@ -1194,29 +1205,9 @@ def _assign_tracks(grid: Grid, runs_by_edge: dict[Edge, list[Run]], id_of: dict[
         (grid.hlines if axis == 0 else grid.vlines)[index].tracks = len(tracks)
 
 
-def _stub_nudges(router: Router, runs_by_edge: dict[Edge, list[Run]]) -> dict[tuple[str, int], float]:
-    """Sideways shifts for stubs that would still run over each other: two wires crossing the same channel in
-    opposite directions cannot both have the near track at both ends."""
-    at: dict[tuple, list[tuple[int, int, str, int]]] = defaultdict(list)
-    for edge, path in router.paths.items():
-        runs = runs_by_edge[edge]
-        for run, (position, lean), state, side in ((runs[0], runs[0].stubs[0], edge[0], path.start_side),
-                                                   (runs[-1], runs[-1].stubs[-1], edge[1], path.end_side)):
-            at[(run.axis, run.line, position)].append((lean, run.track, state, side))
-    nudge: dict[tuple[str, int], float] = {}
-    for ends in at.values():
-        for lean, track, state, side in ends:
-            for other_lean, other_track, other_state, other_side in ends:
-                if lean < 0 < other_lean and track > other_track:
-                    nudge[(state, side)] = -TRACK / 2
-                    nudge[(other_state, other_side)] = TRACK / 2
-    return nudge
-
-
 def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Layout:
     runs_by_edge = _runs(grid, router)
     _assign_tracks(grid, runs_by_edge, id_of)
-    nudge = _stub_nudges(router, runs_by_edge)
     if spec.tag_beside:
         for edge in router.straight:
             (ra, ca), (rb, cb) = grid.cell_of[edge[0]], grid.cell_of[edge[1]]
@@ -1232,6 +1223,46 @@ def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Lay
             gap = need - sum(ln.width() for ln in lines)
             if gap > 0:
                 lines[0].extra += gap
+    # Wire ends per node side.
+    ends: dict[tuple[str, int], list] = defaultdict(list)
+    for edge, path in router.paths.items():
+        runs = runs_by_edge[edge]
+        a, b = edge
+        start_dir, end_dir = path.dirs[0], path.dirs[-1]
+        ends[(a, path.start_side)].append(("start", edge, runs[0], start_dir in (UP, LEFT)))
+        ends[(b, path.end_side)].append(("end", edge, runs[-1], end_dir in (DOWN, RIGHT)))
+    for edge in router.straight:
+        (ra, ca), (rb, cb) = grid.cell_of[edge[0]], grid.cell_of[edge[1]]
+        if ra == rb:
+            sa, sb = (RIGHT, LEFT) if ca < cb else (LEFT, RIGHT)
+        else:
+            sa, sb = (DOWN, UP) if ra < rb else (UP, DOWN)
+        ends[(edge[0], sa)].append(("start", edge, None, False))
+        ends[(edge[1], sb)].append(("end", edge, None, False))
+    start_side = LEFT
+    if spec.start in grid.cell_of:
+        busy = {side for (state, side) in ends if state == spec.start}
+        if LEFT in busy:
+            start_side = next((s for s in (UP, DOWN) if s not in busy and not (s == UP and spec.start in loops)), LEFT)
+        ends[(spec.start, start_side)].append(("start", ("", ""), None, False))
+
+    # Wire ends on one side of a state are WIRE_GAP apart; wires into the state along the same lane share their end.
+    offsets = _attach_offsets(ends, router, runs_by_edge, id_of)
+    reach: dict[tuple[str, int], float] = defaultdict(float)
+    for (role, edge), (state, side, offset) in offsets.items():
+        reach[(state, side)] = max(reach[(state, side)], abs(offset))
+    for (state, side), need in reach.items():
+        rw, rh = size[state]
+        if state in spec.rect:
+            if side in (LEFT, RIGHT):
+                rh = max(rh, need + 5)
+            else:
+                rw = max(rw, need + 8)
+            size[state] = (rw, rh)
+        else:
+            r = max(rw, need + 5)
+            size[state] = (r, r)
+    grid.fit(size)
     grid.layout_axes()
 
     nodes = {}
@@ -1258,50 +1289,7 @@ def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Lay
             return (cx + offset, cy - depth)
         return (cx + offset, cy + depth)
 
-    # Wire ends per node side.
-    ends: dict[tuple[str, int], list] = defaultdict(list)
-    for edge, path in router.paths.items():
-        runs = runs_by_edge[edge]
-        a, b = edge
-        start_dir, end_dir = path.dirs[0], path.dirs[-1]
-        ends[(a, path.start_side)].append(("start", edge, runs[0], start_dir in (UP, LEFT)))
-        ends[(b, path.end_side)].append(("end", edge, runs[-1], end_dir in (DOWN, RIGHT)))
-    for edge in router.straight:
-        (ra, ca), (rb, cb) = grid.cell_of[edge[0]], grid.cell_of[edge[1]]
-        if ra == rb:
-            sa, sb = (RIGHT, LEFT) if ca < cb else (LEFT, RIGHT)
-        else:
-            sa, sb = (DOWN, UP) if ra < rb else (UP, DOWN)
-        ends[(edge[0], sa)].append(("start", edge, None, False))
-        ends[(edge[1], sb)].append(("end", edge, None, False))
-    start_side = LEFT
-    if spec.start in nodes:
-        busy = {side for (state, side) in ends if state == spec.start}
-        if LEFT in busy:
-            start_side = next((s for s in (UP, DOWN) if s not in busy and not (s == UP and spec.start in loops)), LEFT)
-        ends[(spec.start, start_side)].append(("start", ("", ""), None, False))
-
-    attach: dict[tuple[str, Edge], Point] = {}
-    for (state, side), items in ends.items():
-        cx, cy, rw, rh = nodes[state]
-        half = rh if side in (LEFT, RIGHT) else rw
-        negative, middle, positive = [], [], []
-        for role, edge, run, toward_negative in items:
-            if run is None:
-                middle.append((id_of.get(edge, -1), role, edge))
-                continue
-            coord = grid.track_coord(run.axis, run.line, run.track)
-            closeness = abs(coord - (cy if run.axis == 0 else cx))
-            (negative if toward_negative else positive).append((closeness, role, edge))
-        negative.sort(key=lambda t: (t[0], id_of.get(t[2], -1)))
-        positive.sort(key=lambda t: (-t[0], id_of.get(t[2], -1)))
-        middle.sort()
-        order = [(e, role) for _, role, e in negative] + [(e, role) for _, role, e in middle] + [(e, role) for _, role, e in positive]
-        centre = len(negative) + (len(middle) - 1) / 2 if middle else (len(order) - 1) / 2
-        extent = max(centre, len(order) - 1 - centre, 0.5)
-        spacing = min(ATTACH, 0.8 * half / extent)
-        for k, (edge, role) in enumerate(order):
-            attach[(role, edge)] = on_edge(state, side, (k - centre) * spacing + nudge.get((state, side), 0.0))
+    attach = {key: on_edge(state, side, offset) for key, (state, side, offset) in offsets.items()}
 
     wires: dict[Edge, list[Point]] = {}
     for edge in router.straight:
@@ -1345,6 +1333,86 @@ def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Lay
     layout = Layout(grid.width, grid.height, nodes, [tuple(b) for b in boxes], wires, {}, loop_paths, start_line)
     _place_labels_and_tags(spec, layout, grid, loops)
     return layout
+
+
+def _slots(items) -> tuple[list, list, list]:
+    """Group the wire ends on one side of a state into attachment slots: (key, [(role, edge, run)]) split into
+    those whose lane lies before the state's centre, straight wires, and those after it."""
+    groups: dict[tuple, list] = {}
+    where: dict[tuple, int] = {}
+    for role, edge, run, toward_negative in items:
+        if run is None:
+            key, bucket = (role, edge), 1
+        else:
+            key = ("in", run.axis, run.line, run.track) if role == "end" else (role, edge)
+            bucket = 0 if toward_negative else 2
+        groups.setdefault(key, []).append((role, edge, run))
+        where[key] = bucket
+    buckets: tuple[list, list, list] = ([], [], [])
+    for key, members in groups.items():
+        buckets[where[key]].append((key, members))
+    return buckets
+
+
+def _attach_offsets(ends, router: Router, runs_by_edge: dict[Edge, list[Run]], id_of: dict[Edge, int]):
+    """Where every wire end sits on its side of a state: (state, side, offset from the centre of that side).
+
+    Slots on a side are WIRE_GAP apart, the lane nearest the state taking the outer slot so its wires do not cross.
+    All wires of a side go to the same channel, so lane indices are enough to order them. Then whole sides shift:
+    two stubs that pass each other in a channel (from states on both sides of it) must be WIRE_GAP apart, and
+    both ends of a straight wire need the same offset."""
+    slot_of: dict[tuple[str, Edge], tuple[tuple[str, int], tuple]] = {}
+    base: dict[tuple[tuple[str, int], tuple], float] = {}
+    for (state, side), items in ends.items():
+        negative, middle, positive = _slots(items)
+        near = (lambda run: run.track) if side in (DOWN, RIGHT) else (lambda run: -run.track)
+        first = lambda slot: min(id_of.get(edge, -1) for _, edge, _ in slot[1])
+        negative.sort(key=lambda slot: (near(slot[1][0][2]), first(slot)))
+        positive.sort(key=lambda slot: (-near(slot[1][0][2]), first(slot)))
+        middle.sort(key=first)
+        order = negative + middle + positive
+        centre = len(negative) + (len(middle) - 1) / 2 if middle else (len(order) - 1) / 2
+        for k, (key, members) in enumerate(order):
+            base[((state, side), key)] = (k - centre) * WIRE_GAP
+            for role, edge, _ in members:
+                slot_of[(role, edge)] = ((state, side), key)
+
+    # Stubs meeting in a channel at the same spot: (run line, position) -> [(lean, track, slot)].
+    meet: dict[tuple, list] = defaultdict(list)
+    for edge, path in router.paths.items():
+        runs = runs_by_edge[edge]
+        for role, run, (position, lean) in (("start", runs[0], runs[0].stubs[0]), ("end", runs[-1], runs[-1].stubs[-1])):
+            meet[(run.axis, run.line, position)].append((lean, run.track, slot_of[(role, edge)]))
+    apart = []
+    for stubs in meet.values():
+        for lean, track, slot in stubs:
+            for other_lean, other_track, other in stubs:
+                if lean < 0 < other_lean and track > other_track:
+                    apart.append((slot, other))
+    level = [(slot_of[("start", edge)], slot_of[("end", edge)]) for edge in router.straight]
+    shift: dict[tuple[str, int], float] = defaultdict(float)
+
+    def at(slot):
+        return base[slot] + shift[slot[0]]
+
+    for _ in range(40):
+        moved = False
+        for a, b in apart:
+            gap = at(a) - at(b)
+            if abs(gap) < WIRE_GAP - 1e-6:
+                step = (WIRE_GAP - abs(gap)) / 2 * (1 if gap > 0 else -1)
+                shift[a[0]] += step
+                shift[b[0]] -= step
+                moved = True
+        for a, b in level:
+            gap = at(a) - at(b)
+            if abs(gap) > 1e-6:
+                shift[a[0]] -= gap / 2
+                shift[b[0]] += gap / 2
+                moved = True
+        if not moved:
+            break
+    return {key: (slot[0][0], slot[0][1], at(slot)) for key, slot in slot_of.items()}
 
 
 def _dedupe(points: list[Point]) -> list[Point]:

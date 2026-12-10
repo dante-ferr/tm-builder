@@ -205,8 +205,9 @@ class MachineTests(unittest.TestCase):
         self.assertLess(max(width, height) / min(width, height), 6)
         self.assertEqual(dot.count('lp='), dot.count('->') - 1)
 
-    def test_wires_to_different_states_never_share_a_segment(self):
-        from tm_builder import layout
+    def bundles_layout(self):
+        """Layout of a module whose states all fan out to one hub and in from another."""
+        import tm_builder.diagram as diagram
         states = [f'q{i}' for i in range(8)] + ['hub', 'out', 'done']
         rules = [{'from': f'q{i}', 'tapes': [['1', '1', 'R']], 'to': f'q{i + 1}'} for i in range(7)]
         rules += [{'from': f'q{i}', 'tapes': [['0', '0', 'R']], 'to': 'out'} for i in range(8)]
@@ -217,22 +218,44 @@ class MachineTests(unittest.TestCase):
                                  'accept': ['done'], 'reject': [], 'groups': {'Chain': states[:8]}, 'transitions': rules})
         definition, _ = parse_definition(source)
         captured = []
-        original = layout.build_layout
+        original = diagram.build_layout
         try:
-            import tm_builder.diagram as diagram
             diagram.build_layout = lambda spec: captured.append(original(spec)) or captured[-1]
             machine_diagram(definition)
         finally:
             diagram.build_layout = original
-        pieces = []
-        for edge, points in captured[0].wires.items():
+        layout = captured[0]
+        pieces = []     # (axis, position across, start, end, edge) of every straight wire piece
+        for edge, points in layout.wires.items():
             for p, q in zip(points, points[1:]):
                 axis = 0 if abs(p[1] - q[1]) < 1e-6 else 1
-                pieces.append((axis, round(p[1 - axis], 2), min(p[axis], q[axis]), max(p[axis], q[axis]), edge[1]))
+                pieces.append((axis, p[1 - axis], min(p[axis], q[axis]), max(p[axis], q[axis]), edge))
+        return layout, pieces
+
+    def test_wires_to_different_states_never_share_a_segment(self):
+        _, pieces = self.bundles_layout()
         for k, a in enumerate(pieces):
             for b in pieces[k + 1:]:
-                if a[:2] == b[:2] and a[4] != b[4]:
+                if a[0] == b[0] and abs(a[1] - b[1]) < 0.01 and a[4][1] != b[4][1]:
                     self.assertLessEqual(min(a[3], b[3]) - max(a[2], b[2]), 1.0, (a, b))
+
+    def test_wires_keep_their_distance_from_each_other_and_module_borders(self):
+        from tm_builder.layout import BORDER_GAP, WIRE_GAP
+        layout, pieces = self.bundles_layout()
+        for k, a in enumerate(pieces):
+            for b in pieces[k + 1:]:
+                if a[0] != b[0] or a[4] == b[4] or min(a[3], b[3]) - max(a[2], b[2]) <= 0.5:
+                    continue
+                distance = abs(a[1] - b[1])
+                if distance < 0.01 and a[4][1] == b[4][1]:
+                    continue        # wires into the same state may share a lane
+                self.assertGreaterEqual(distance, WIRE_GAP - 0.01, (a, b))
+        for _, x0, y0, x1, y1, *_ in layout.boxes:
+            for axis, at, lo, hi, edge in pieces:
+                borders = ((y0, x0, x1), (y1, x0, x1)) if axis == 0 else ((x0, y0, y1), (x1, y0, y1))
+                for border, start, end in borders:
+                    if min(hi, end) - max(lo, start) > 0.5:
+                        self.assertGreaterEqual(abs(at - border), BORDER_GAP - 0.01, edge)
 
     def test_branching_module_lays_paths_out_as_rows(self):
         from tm_builder.layout import _path_rows
