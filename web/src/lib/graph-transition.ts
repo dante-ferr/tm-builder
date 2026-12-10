@@ -1,5 +1,5 @@
 /** Move a freshly rendered diagram from where the previous one was drawn. */
-import type {Machine} from './types';
+import type {Machine, MachineDefinition} from './types';
 
 export interface Point {x: number; y: number}
 export interface Transition {
@@ -38,6 +38,47 @@ function keyed(svg: SVGSVGElement) {
   return new Map([...svg.querySelectorAll<SVGGElement>('g[data-key]')].map(g => [g.dataset.key!, g]));
 }
 const median = (values: number[]) => values.sort((a, b) => a - b)[values.length >> 1] || 0;
+
+export interface Edit {states: string[]; rules: [string, string][]}
+/** The states and connections that differ between two versions of a machine. */
+export function editedParts(before: MachineDefinition, after: MachineDefinition): Edit {
+  const role = (d: MachineDefinition, state: string) => [d.start === state, d.accept.includes(state), d.reject.includes(state),
+    Object.keys(d.groups).find(name => d.groups[name].includes(state))].join();
+  const states = after.states.filter(state => !before.states.includes(state) || role(before, state) !== role(after, state));
+  const text = (d: MachineDefinition) => new Set(d.transitions.map(rule => JSON.stringify([rule.from, rule.to, rule.tapes])));
+  const old = text(before), next = text(after);
+  const changed = [...old].filter(rule => !next.has(rule)).concat([...next].filter(rule => !old.has(rule)));
+  const pairs = new Set(changed.map(rule => JSON.stringify((JSON.parse(rule) as string[]).slice(0, 2))));
+  return {states, rules: [...pairs].map(pair => JSON.parse(pair) as [string, string])};
+}
+
+/** The middle of what was edited, in the diagram's coordinates; null when none of it is drawn. */
+export function editedPoint(svg: SVGSVGElement, {states, rules}: Edit, groups: MachineDefinition['groups']): Point | null {
+  const nodes = keyed(svg);
+  const state = (name: string) => nodes.get(`state:${name}`)
+    || nodes.get(`module:${Object.keys(groups).find(group => groups[group].includes(name))}`);
+  let found = states.map(state);
+  // A removed connection has no wire any more, so show the states it joined.
+  if (!found.some(Boolean)) found = rules.flatMap(([from, to]) => {
+    const wire = nodes.get(`edge:state:${from}>state:${to}`);
+    return wire ? [wire] : [state(from), state(to)];
+  });
+  const boxes = found.flatMap(element => element ? [element.getBBox()] : []);
+  return boxes.length ? middle(svg, boxes) : null;
+}
+
+function middle(svg: SVGSVGElement, boxes: {x: number; y: number; width: number; height: number}[]): Point {
+  const shift = origin(svg);
+  const left = Math.min(...boxes.map(b => b.x)), right = Math.max(...boxes.map(b => b.x + b.width));
+  const top = Math.min(...boxes.map(b => b.y)), bottom = Math.max(...boxes.map(b => b.y + b.height));
+  return {x: (left + right) / 2 + shift.x, y: (top + bottom) / 2 + shift.y};
+}
+
+/** The middle of the whole diagram, in its own coordinates. */
+export function diagramCentre(svg: SVGSVGElement): Point {
+  const {x, y, width, height} = svg.viewBox.baseVal;
+  return {x: x + width / 2, y: y + height / 2};
+}
 
 /** How far the camera should move so that `anchor`, or a mostly unchanged diagram, stays still on screen. */
 export function cameraShift(before: SVGSVGElement, after: SVGSVGElement, anchor?: string): Point {
@@ -82,7 +123,7 @@ function sample(path: SVGPathElement, shift: Point): Point[] {
   });
 }
 
-/** Animate `after`, already in the document, from the picture in `before`. */
+/** Animate `after` from the picture in `before`. Both must be in the document: detached SVG has no geometry. */
 export function animateGraph(before: SVGSVGElement, after: SVGSVGElement, shift: Point): Transition {
   const old = keyed(before), from = origin(before), to = origin(after);
   // Add to an old position to express it in the new diagram's coordinates.

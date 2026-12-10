@@ -113,6 +113,10 @@ export function mountGraphNavigation(graph: HTMLElement, signal: AbortSignal, on
       return {x: offsetX + (x - (svg?.viewBox.baseVal.x || 0)) * scale,
         y: offsetY + (y - (svg?.viewBox.baseVal.y || 0)) * scale};
     },
+    // The diagram point in the middle of the viewport.
+    centre() {
+      return {x: (graph.clientWidth / 2 - offsetX) / scale, y: (graph.clientHeight / 2 - offsetY) / scale};
+    },
     reveal(x: number, y: number, {offsetY: editorOffsetY = 0} = {}) {
       if (!svg) return;
       stopFollowing(true);

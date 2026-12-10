@@ -3,7 +3,7 @@ import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'reac
 import {mountGraphNavigation} from '../graph-navigation';
 import {api, errorMessage} from '../lib/api';
 import {boundsInSvg, centerInSvg} from '../lib/graph-geometry';
-import {animateGraph, cameraShift, keyGraph, type Transition} from '../lib/graph-transition';
+import {animateGraph, cameraShift, diagramCentre, editedParts, editedPoint, keyGraph, type Transition} from '../lib/graph-transition';
 import type {Machine} from '../lib/types';
 import type {PlaybackController} from '../hooks/use-playback';
 import {Icon} from './icon';
@@ -116,15 +116,21 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
       diagram.setAttribute('role', 'group'); diagram.setAttribute('aria-label', 'Machine state graph');
       keyGraph(diagram, machine);
       transition.current?.stop(); transition.current = null;
-      graph.current?.replaceChildren(diagram);
+      // The old diagram stays beside the new one until both have been measured.
+      graph.current?.append(diagram);
       let shift = {x: 0, y: 0};
-      if (previous) {
-        // Hold the module that was just collapsed or expanded under the pointer.
+      const camera = navigation.current;
+      if (previous && camera) {
         const toggled = [...collapsed, ...previous.collapsed].filter(name => collapsed.includes(name) !== previous.collapsed.includes(name));
-        shift = cameraShift(previous.svg, diagram, toggled.length === 1 ? toggled[0] : undefined);
+        // Look at what was edited; hold a collapsed or expanded module where it was.
+        const target = toggled.length > 1 ? diagramCentre(diagram) : toggled.length ? null
+          : editedPoint(diagram, editedParts(previous.machine.definition, machine.definition), machine.definition.groups);
+        const centre = camera.centre();
+        shift = target ? {x: target.x - centre.x, y: target.y - centre.y} : cameraShift(previous.svg, diagram, toggled[0]);
       }
-      navigation.current?.setDiagram(diagram, {fit: !previous, shift});
+      camera?.setDiagram(diagram, {fit: !previous, shift});
       if (previous) transition.current = animateGraph(previous.svg, diagram, shift);
+      for (const child of [...graph.current?.children || []]) if (child !== diagram) child.remove();
       show({...next, svg: diagram});
     }).catch(error => {if (!disposed) {clear(); setRenderError(errorMessage(error));}})
       .finally(() => {if (!disposed) setRendering(false);});
