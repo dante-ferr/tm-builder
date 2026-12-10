@@ -6,7 +6,7 @@ reads node positions, cluster boxes and edge splines from the DOT file).
 
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape as html_escape
 
 from graphviz import Digraph, escape
@@ -192,6 +192,22 @@ def _link_name(key: str) -> str:
     return key[7:] if key.startswith("module:") else key
 
 
+# Recent layouts. Placing a large machine takes seconds, and most requests repeat one:
+# the exported diagram, undo, or a rule edit that leaves the numbered connections alone.
+_LAYOUTS: dict = {}
+
+
+def _layout(spec: Spec) -> Layout:
+    key = (build_layout, tuple(spec.states), spec.start,
+           tuple((name, tuple(members)) for name, members in spec.groups), tuple(spec.edges),
+           tuple(spec.tag_size.items()), tuple(spec.size.items()), frozenset(spec.rect), spec.tag_beside)
+    layout = _LAYOUTS.pop(key, None) or build_layout(spec)
+    _LAYOUTS[key] = layout
+    while len(_LAYOUTS) > 8:
+        _LAYOUTS.pop(next(iter(_LAYOUTS)), None)
+    return replace(layout)  # a legend widens the returned copy only
+
+
 def machine_diagram(definition: MachineDefinition, labels: str = "auto", legend: bool = False,
                     collapsed: Iterable[str] = (), focus: str | None = None) -> Digraph:
     """Build the DOT graph. ``labels`` is ``"numbers"``, ``"text"`` or ``"auto"``.
@@ -235,7 +251,7 @@ def machine_diagram(definition: MachineDefinition, labels: str = "auto", legend:
     spec = Spec(states=view.keys, start=view.start,
                 groups=[(m.name, [s for s in m.members if s in known]) for _, m in view.expanded],
                 edges=pairs, tag_size=tag_size, size=size, rect=rect, tag_beside=not numbers)
-    layout = build_layout(spec)
+    layout = _layout(spec)
     entries = []
     if numbers:
         entries = [(n, _link_name(a), _link_name(b), texts[a, b]) for n, (a, b) in enumerate(pairs, 1)]

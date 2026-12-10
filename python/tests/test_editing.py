@@ -21,6 +21,14 @@ SOURCE = (Path(__file__).parent / 'fixtures/machines/copy.yaml').read_text()
 
 
 class EditingTests(unittest.TestCase):
+    def test_edit_keeps_positions_with_a_byte_order_mark_and_non_ascii_text(self):
+        source = '\ufeff# contagem é útil 😀\n' + SOURCE
+        updated = edit_yaml(source, {'name': 'cópia'})
+        self.assertTrue(updated.startswith('\ufeff# contagem é útil 😀\n'))
+        expected = yaml.safe_load(source)
+        expected['name'] = 'cópia'
+        self.assertEqual(yaml.safe_load(updated), expected)
+
     def test_open_in_editor_uses_the_associated_app_or_code(self):
         workspace = Path('/tmp/TM Builder.code-workspace')
         with patch('tm_builder.workspace.ensure_workspace'), \

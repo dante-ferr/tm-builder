@@ -5,6 +5,11 @@ import yaml
 from tm_builder.definition import MachineDefinition, parse_definition
 
 
+# libyaml, when PyYAML includes it, for output that is not written to disk.
+_Loader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+_CheckDumper = getattr(yaml, 'CSafeDumper', yaml.SafeDumper)
+
+
 class _Action(list):
     """Keep read/write/move triples compact in the regenerated YAML."""
 
@@ -53,15 +58,16 @@ def edit_yaml(source: str, changes: dict) -> str:
     before = definition.model_dump(by_alias=True, mode='json', exclude_none=True)
     candidate = {**before, **changes}
     # Validate semantics before touching the file, including deterministic rules.
-    parse_definition(yaml.safe_dump(candidate, sort_keys=False, allow_unicode=True))
-    original = yaml.safe_load(source)
+    parse_definition(yaml.dump(candidate, Dumper=_CheckDumper, sort_keys=False, allow_unicode=True))
+    original = yaml.load(source, Loader=_Loader)
     changed = {key: value for key, value in changes.items() if before.get(key) != value}
     if 'transitions' in changed and isinstance(original['transitions'], dict):
         groups = {state: [] for state in original['transitions'] if state in candidate['states']}
         for rule in changed['transitions']:
             groups.setdefault(rule['from'], []).append({k: v for k, v in rule.items() if k != 'from'})
         changed['transitions'] = groups
-    root = yaml.compose(source)
+    # libyaml counts positions from after a byte order mark; Python counts it.
+    root = yaml.compose(source, Loader=yaml.SafeLoader if source.startswith('\ufeff') else _Loader)
     if root.flow_style:
         return _dump({**original, **changed})
     replacements = []

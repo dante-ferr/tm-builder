@@ -119,7 +119,7 @@ class MachineDefinition(BaseModel):
         return machine
 
 
-class UniqueKeyLoader(yaml.SafeLoader):
+class _UniqueKeys:
     """Reject duplicate keys instead of silently overriding a definition."""
 
     def construct_mapping(self, node, deep=False):
@@ -132,6 +132,33 @@ class UniqueKeyLoader(yaml.SafeLoader):
                 raise yaml.constructor.ConstructorError(None, None, f"Duplicate key: {key}", key_node.start_mark)
             seen.add(key)
         return super().construct_mapping(node, deep=deep)
+
+
+class UniqueKeyLoader(_UniqueKeys, yaml.SafeLoader):
+    pass
+
+
+# libyaml parses large machines about ten times faster, when PyYAML includes it.
+_SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _FastUniqueKeyLoader(_UniqueKeys, _SafeLoader):
+    pass
+
+
+def _load_with_nodes(source: str):
+    """Return the node tree (for locations) and the data, from a single parse."""
+    try:
+        loader = _FastUniqueKeyLoader(source)
+        try:
+            root = loader.get_single_node()
+            return root, None if root is None else loader.construct_document(root)
+        finally:
+            loader.dispose()
+    except yaml.YAMLError:
+        # Parse again in pure Python so error messages do not depend on libyaml.
+        return (yaml.compose(source, Loader=UniqueKeyLoader),
+                yaml.load(source, Loader=UniqueKeyLoader))
 
 
 @dataclass
@@ -151,8 +178,7 @@ class DefinitionError(ValueError):
 def parse_yaml_model(source: str, model: type[BaseModel]):
     """Validate a strict YAML model and retain locations for diagnostics."""
     try:
-        root = yaml.compose(source, Loader=UniqueKeyLoader)
-        data = yaml.load(source, Loader=UniqueKeyLoader)
+        root, data = _load_with_nodes(source)
     except yaml.YAMLError as error:
         mark = getattr(error, "problem_mark", None)
         raise DefinitionError([Diagnostic(

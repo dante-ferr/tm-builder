@@ -129,9 +129,14 @@ export function mountGraphNavigation(graph: HTMLElement, signal: AbortSignal, on
     },
     follow(node: SVGGraphicsElement | null) { if (followedNode && node) { followedNode = node; centerFollowedNode(); } },
     stopFollowing,
-    setDiagram(diagram: SVGSVGElement, {fit: fitOnLoad = true} = {}) {
+    // `shift` is in diagram units: the camera follows content that moved as a whole.
+    setDiagram(diagram: SVGSVGElement, {fit: fitOnLoad = true, shift = {x: 0, y: 0}} = {}) {
       stopPan(); stopFollowing(); svg = diagram;
-      if (fitOnLoad) fit(); else updateView();
+      diagram.style.transition = 'none';
+      if (fitOnLoad) fit();
+      else {offsetX -= shift.x * scale; offsetY -= shift.y * scale; updateView();}
+      diagram.getBoundingClientRect?.(); // apply the camera before transitions resume
+      diagram.style.transition = '';
     },
     stopPan,
   };

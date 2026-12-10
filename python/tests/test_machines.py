@@ -320,6 +320,18 @@ class MachineTests(unittest.TestCase):
         self.assertIn('state_0 -> state_1', dot)
         self.assertIn('id=state_0', dot)
 
+    def test_repeated_diagrams_reuse_the_layout(self):
+        from unittest.mock import patch
+        from tm_builder import diagram
+        definition, _ = parse_definition(SOURCE)
+        with patch.object(diagram, 'build_layout', side_effect=diagram.build_layout) as build:
+            view = machine_diagram(definition, labels='numbers').source
+            exported = machine_diagram(definition, labels='numbers', legend=True).source
+            self.assertEqual(machine_diagram(definition, labels='numbers').source, view)
+        self.assertEqual(build.call_count, 1)
+        self.assertIn('id=legend', exported)
+        self.assertNotIn('id=legend', view)   # the legend does not leak into the cached layout
+
 
 if __name__ == '__main__':
     unittest.main()
