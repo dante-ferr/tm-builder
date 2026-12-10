@@ -22,10 +22,21 @@ def export_modules_zip(definition: MachineDefinition, filename: str):
         return buffer.getvalue(), 'application/zip', f'{default}-modules.zip'
 
 
+def export_module_svg(definition: MachineDefinition, filename: str, module):
+    from tm_builder.export import module_diagram, render_svg
+    if module is not None and not isinstance(module, str):
+        raise ValueError('Choose a module to export.')
+    name = re.sub(r'[^A-Za-z0-9_.-]+', '-', f'{Path(filename).stem}-{module or "overview"}').strip('._-')
+    return (render_svg(module_diagram(definition, module)).encode(),
+            'image/svg+xml; charset=utf-8', f'{name or "module"}.svg')
+
+
 def export_download(definition: MachineDefinition, filename: str, options: dict):
     format = options.get('format', 'image')
     if format == 'svg-modules':
         return export_modules_zip(definition, filename)
+    if format == 'svg-module':
+        return export_module_svg(definition, filename, options.get('module'))
     style = options.get('style', 'readable')
     language = options.get('language', 'english')
     layout = options.get('layout', 'split')

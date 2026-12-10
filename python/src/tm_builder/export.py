@@ -24,16 +24,23 @@ def render_svg(dot: str) -> str:
 
 
 def _slug(name: str) -> str:
-    return re.sub(r'[^A-Za-z0-9_.-]+', '-', name).strip('-._').lower() or 'module'
+    # Keep names readable (accents, spaces); drop only characters unsafe in file names.
+    return re.sub(r'[\\/:*?"<>|\x00-\x1f]+', '-', name).strip(' .-') or 'module'
+
+
+def module_diagram(definition: MachineDefinition, module: str | None = None) -> str:
+    """DOT with a legend for one module and its neighbours, or the overview of all modules when ``module`` is None."""
+    if module is None:
+        return machine_diagram(definition, legend=True,
+                               collapsed=[m.name for m in effective_modules(definition)]).source
+    return machine_diagram(definition, legend=True, focus=module).source
 
 
 def module_diagrams(definition: MachineDefinition) -> dict[str, str]:
-    """DOT per file: an overview of how modules connect, then each module with its neighbours and legend."""
-    modules = effective_modules(definition)
-    files = {'00-overview': machine_diagram(definition, legend=True,
-                                            collapsed=[m.name for m in modules]).source}
-    for number, module in enumerate(modules, 1):
-        files[f'{number:02d}-{_slug(module.name)}'] = machine_diagram(definition, legend=True, focus=module.name).source
+    """DOT per file: an overview of how modules connect, then each module."""
+    files = {'00-Overview': module_diagram(definition)}
+    for number, module in enumerate(effective_modules(definition), 1):
+        files[f'{number:02d}-{_slug(module.name)}'] = module_diagram(definition, module.name)
     return files
 
 

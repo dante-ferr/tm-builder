@@ -302,7 +302,9 @@ def _emit(definition, view: View, layout: Layout, pairs, tag_html, captions, mod
     height = layout.height
     table = None
     if entries:
-        table, table_w, table_h = _legend_table(entries, max(layout.width, 420.0))
+        # Wider than a small diagram when the legend is long, so the page does not become a tall strip.
+        lines = sum(1 + len(entry[3]) for entry in entries)
+        table, table_w, table_h = _legend_table(entries, max(layout.width, 420.0, 70 * lines ** 0.5))
         height += 36 + table_h
         layout.width = max(layout.width, table_w + 30)
     graph = Digraph("machine")

@@ -178,6 +178,9 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -1px; margin-bottom: 9px
 .export-actions { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 22px; }
 .export-actions > span { font-size: 11px; overflow-wrap: anywhere; }
 .export-actions > button { flex-shrink: 0; }
+.module-export { margin: 10px 0 18px; }
+.module-export > label { font-size: 11px; flex-shrink: 0; }
+.module-export > select { flex: 1; min-width: 0; }
 .route-message { min-height: 100dvh; display: flex; align-items: center; justify-content: center; flex-direction: column; padding: 24px; text-align: center; }
 .route-message p { color: var(--muted); font-size: 13px; }
 .route-message a { color: var(--accent); font-size: 13px; }

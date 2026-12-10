@@ -58,7 +58,8 @@ export interface Trace {
   timeline?: TimelineIndex;
 }
 export interface ExportOptions {
-  format: 'image' | 'csv' | 'tex' | 'svg-modules';
+  format: 'image' | 'csv' | 'tex' | 'svg-modules' | 'svg-module';
+  module?: string | null;
   style: 'readable' | 'formal';
   language: 'english' | 'portuguese';
   layout: 'split' | 'long';
