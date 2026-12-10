@@ -22,7 +22,7 @@ DPI ?= 200
 OUTPUT ?= output/$(notdir $(basename $(if $(strip $(MACHINE)),$(MACHINE),copy.yaml)))$(if $(filter table,$@),-$(STYLE).$(if $(filter image,$(FORMAT)),png,$(FORMAT)),.svg)
 ARGS ?=
 
-.PHONY: help setup setup-formal python-install web-install editor-install build extension install-extension open-workspace docs-build docs-serve view dev run graph table check check-all schemas test test-extension test-vscode
+.PHONY: help setup setup-formal python-install web-install editor-install build extension install-extension open-workspace docs-build docs-serve view serve dev stop run graph table check check-all schemas test test-extension test-vscode
 
 help:
 	@printf '%s\n' \
@@ -34,8 +34,10 @@ help:
 	  'make open-workspace  Open the configured machine workspace in VS Code' \
 	  'make docs-build        Build the mdBook documentation' \
 	  'make docs-serve        Serve the mdBook documentation locally' \
-	  'make view              Open the live diagram (MACHINE=..., PORT=...)' \
+	  'make view              Open the viewer, reloading on code changes (MACHINE=..., PORT=...)' \
+	  'make serve             Open the viewer without watching for changes' \
 	  'make dev               Run the app with live code reload (PORT=..., DEV_PORT=...)' \
+	  'make stop              Stop a viewer left running on PORT and DEV_PORT' \
 	  'make run               Execute a machine (MACHINE=..., INPUTS=..., MAX_STEPS=...)' \
 	  'make graph             Export SVG or DOT (MACHINE=..., OUTPUT=...)' \
 	  'make table             Export transitions (FORMAT=csv|image|tex, STYLE=readable|formal)' \
@@ -88,19 +90,28 @@ docs-build:
 docs-serve:
 	mdbook serve docs
 
-# Local viewer. --port is the loopback port. Python applies Render's PORT only
-# when RENDER_EXTERNAL_URL is set, so a normal local `make view` is unchanged.
+# `make view` is the everyday local viewer: it rebuilds and reloads the page on
+# code changes. `make serve` is the same viewer without watching. --port is the
+# loopback port; Python applies Render's PORT only when RENDER_EXTERNAL_URL is set.
 view:
+	$(PYTHON) python scripts/watch.py $(if $(filter command line environment override,$(origin MACHINE)),"$(MACHINE)",) --port "$(PORT)" $(ARGS)
+
+serve:
 	$(TM_BUILDER) view $(if $(filter command line environment override,$(origin MACHINE)),"$(MACHINE)",) $(if $(RENDER_EXTERNAL_URL),,--port "$(PORT)") $(if $(RENDER_EXTERNAL_URL),--no-open,) $(ARGS)
 
 # Run the Python API and Next.js together. Next proxies /api to the API server.
 dev: web-install
 	@bash -c 'set -m; \
 	  TM_BUILDER_DEV_ORIGIN="http://127.0.0.1:$(DEV_PORT)" $(TM_BUILDER) view $(if $(filter command line environment override,$(origin MACHINE)),"$(MACHINE)",) --port "$(PORT)" --no-open $(ARGS) & api=$$!; \
-	  $(NPM) --prefix web run dev -- --port "$(DEV_PORT)" & web=$$!; \
+	  $(NPM) --prefix web run dev -- --port "$(DEV_PORT)" < /dev/null & web=$$!; \
 	  trap '\''kill $$api $$web 2>/dev/null || true; wait 2>/dev/null || true'\'' EXIT INT TERM; \
 	  python3 -c '\''import time, webbrowser; time.sleep(1); webbrowser.open("http://127.0.0.1:$(DEV_PORT)")'\''; \
 	  wait -n $$api $$web; status=$$?; kill $$api $$web 2>/dev/null || true; wait 2>/dev/null || true; exit $$status'
+
+# Free the viewer ports after a run that did not shut down. This kills whatever
+# listens on them (Linux, needs fuser).
+stop:
+	@fuser -k $(PORT)/tcp $(DEV_PORT)/tcp || echo 'Nothing is listening on $(PORT) or $(DEV_PORT).'
 
 run:
 	$(TM_BUILDER) run $(if $(strip $(MACHINE)),"$(MACHINE)",) $(if $(strip $(INPUTS)),--inputs-file "$(INPUTS)",) --max-steps "$(MAX_STEPS)" $(ARGS)

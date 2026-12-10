@@ -29,6 +29,28 @@ WEB = WEB_PROJECT / 'public'
 WEB_OUT = WEB_PROJECT / 'out'
 
 
+# Added to the page by `make view` (scripts/watch.py): reload when the build or
+# the server process changes.
+RELOAD_SCRIPT = b"""<script>
+let build;
+setInterval(async () => {
+  try {
+    const next = (await (await fetch('/api/build')).json()).build;
+    if (build && next && next !== build) location.reload();
+    build = next || build;
+  } catch {}
+}, 1000);
+</script>"""
+STARTED = time.time_ns()
+
+
+def build_id():
+    try:
+        return f"{STARTED}-{(WEB_OUT / 'index.html').stat().st_mtime_ns}"
+    except OSError:  # a rebuild is replacing the files
+        return None
+
+
 def ensure_assets():
     if (WEB_OUT / 'index.html').is_file() and (WEB / 'assets/render.cjs').is_file():
         built_at = min((WEB_OUT / 'index.html').stat().st_mtime_ns,
@@ -401,6 +423,8 @@ def create_server(machine_path: Path | None = None, port=8765, workspace: Path |
                 dev_origin = os.environ.get('TM_BUILDER_DEV_ORIGIN')
                 if dev_origin:
                     allowed_origins.add(dev_origin)
+                    # The dev page is the same app under either loopback name.
+                    allowed_origins.add(dev_origin.replace('//127.0.0.1:', '//localhost:', 1))
                 if self.headers.get('Origin', f'http://{local_host}') in allowed_origins:
                     return True
             else:
@@ -425,6 +449,8 @@ def create_server(machine_path: Path | None = None, port=8765, workspace: Path |
                     self.respond({'source': library_path('inputs', filename).read_text()})
                 elif route == '/api/diagram':
                     self.respond(source.snapshot())
+                elif route == '/api/build':
+                    self.respond({'build': build_id()})
                 elif route == '/api/limits':
                     self.respond(execution_limits())
                 else:
@@ -472,7 +498,10 @@ def create_server(machine_path: Path | None = None, port=8765, workspace: Path |
             mime = mime or 'application/octet-stream'
             if mime.startswith('text/') or mime in ('application/javascript', 'application/json', 'image/svg+xml'):
                 mime += '; charset=utf-8'
-            self.respond(path.read_bytes(), mime=mime)
+            body = path.read_bytes()
+            if os.environ.get('TM_BUILDER_RELOAD') and path.name == 'index.html':
+                body = body.replace(b'</body>', RELOAD_SCRIPT + b'</body>')
+            self.respond(body, mime=mime)
 
         def do_POST(self):
             if not self.local_request():

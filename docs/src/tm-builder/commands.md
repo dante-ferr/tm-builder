@@ -41,7 +41,8 @@ point the variable at an existing clone.
 
 | Command | Effect |
 | --- | --- |
-| `make view` | Start the local viewer and open the machine picker. Set `MACHINE=...` to open a specific file. |
+| `make view` | Start the local viewer, rebuilding and reloading on code changes. Set `MACHINE=...` to open a specific file. |
+| `make serve` | Start the local viewer without watching for changes. |
 | `make dev` | Run the viewer with the Next.js development server and live reload. Set `PORT` or `DEV_PORT` to change ports. |
 | `make check` | Validate the selected machine and print errors or warnings. |
 | `make check-all` | Validate all bundled example machines. |
