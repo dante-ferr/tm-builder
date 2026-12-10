@@ -220,11 +220,11 @@ class MachineTests(unittest.TestCase):
         captured = []
         original = diagram.build_layout
         try:
-            diagram.build_layout = lambda spec: captured.append(original(spec)) or captured[-1]
+            diagram.build_layout = lambda *args: captured.append(original(*args)) or captured[-1]
             machine_diagram(definition)
         finally:
             diagram.build_layout = original
-        layout = captured[0]
+        layout = captured[-1]
         pieces = []     # (axis, position across, start, end, edge) of every straight wire piece
         for edge, points in layout.wires.items():
             for p, q in zip(points, points[1:]):
@@ -238,6 +238,15 @@ class MachineTests(unittest.TestCase):
             for b in pieces[k + 1:]:
                 if a[0] == b[0] and abs(a[1] - b[1]) < 0.01 and a[4][1] != b[4][1]:
                     self.assertLessEqual(min(a[3], b[3]) - max(a[2], b[2]), 1.0, (a, b))
+
+    def test_wires_sharing_a_lane_into_a_state_share_its_arrowhead(self):
+        layout, pieces = self.bundles_layout()
+        ends = {edge: points[-1] for edge, points in layout.wires.items()}
+        for k, a in enumerate(pieces):
+            for b in pieces[k + 1:]:
+                if (a[4] != b[4] and a[4][1] == b[4][1] and a[0] == b[0] and abs(a[1] - b[1]) < 0.01
+                        and min(a[3], b[3]) - max(a[2], b[2]) > 1.0):
+                    self.assertEqual(ends[a[4]], ends[b[4]], (a[4], b[4]))
 
     def test_wires_keep_their_distance_from_each_other_and_module_borders(self):
         from tm_builder.layout import BORDER_GAP, WIRE_GAP
@@ -256,6 +265,28 @@ class MachineTests(unittest.TestCase):
                 for border, start, end in borders:
                     if min(hi, end) - max(lo, start) > 0.5:
                         self.assertGreaterEqual(abs(at - border), BORDER_GAP - 0.01, edge)
+
+    def test_module_looks_the_same_in_the_full_diagram_and_in_its_own_view(self):
+        from unittest.mock import patch
+        from tm_builder import diagram
+        source = (Path(__file__).parents[2] / 'data/examples/machines/state_groups.yaml').read_text()
+        definition, _ = parse_definition(source)
+        layouts = []
+        original = diagram._layout
+        with patch.object(diagram, '_layout', side_effect=lambda *args: layouts.append(original(*args)) or layouts[-1]):
+            machine_diagram(definition)
+            full = layouts[-1]
+            for name, members in definition.groups.items():
+                machine_diagram(definition, focus=name)
+                own = layouts[-1]
+                box = {b[0]: b for b in full.boxes}[name]
+                own_box = {b[0]: b for b in own.boxes}[name]
+                self.assertAlmostEqual(box[3] - box[1], own_box[3] - own_box[1], places=3)
+                self.assertAlmostEqual(box[4] - box[2], own_box[4] - own_box[2], places=3)
+                for state in members:
+                    for k in (0, 1):
+                        self.assertAlmostEqual(full.nodes[state][k] - box[1 + k], own.nodes[state][k] - own_box[1 + k], places=3)
+                    self.assertEqual(full.nodes[state][2:], own.nodes[state][2:])
 
     def test_branching_module_lays_paths_out_as_rows(self):
         from tm_builder.layout import _path_rows

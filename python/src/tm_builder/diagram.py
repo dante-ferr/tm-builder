@@ -12,7 +12,7 @@ from html import escape as html_escape
 from graphviz import Digraph, escape
 
 from tm_builder.definition import MachineDefinition
-from tm_builder.layout import ARROW, NODE_R, Layout, Spec, build_layout, text_width
+from tm_builder.layout import ARROW, NODE_R, Layout, Shape, Spec, build_layout, route, text_width
 from tm_builder.modules import Module, effective_modules
 
 LINE = "#64748b"
@@ -192,31 +192,58 @@ def _link_name(key: str) -> str:
     return key[7:] if key.startswith("module:") else key
 
 
-# Recent layouts. Placing a large machine takes seconds, and most requests repeat one:
+# Recent routings and layouts. Placing a large machine takes seconds, and most requests repeat one:
 # the exported diagram, undo, or a rule edit that leaves the numbered connections alone.
+_PLANS: dict = {}
 _LAYOUTS: dict = {}
+_SHAPES: dict = {}
 
 
-def _layout(spec: Spec) -> Layout:
-    key = (build_layout, tuple(spec.states), spec.start,
-           tuple((name, tuple(members)) for name, members in spec.groups), tuple(spec.edges),
-           tuple(spec.tag_size.items()), tuple(spec.size.items()), frozenset(spec.rect), spec.tag_beside)
-    layout = _LAYOUTS.pop(key, None) or build_layout(spec)
-    _LAYOUTS[key] = layout
-    while len(_LAYOUTS) > 8:
-        _LAYOUTS.pop(next(iter(_LAYOUTS)), None)
+def _remember(cache: dict, key, make, keep: int):
+    value = cache.pop(key, None) or make()
+    cache[key] = value
+    while len(cache) > keep:
+        cache.pop(next(iter(cache)), None)
+    return value
+
+
+def _spec_key(spec: Spec) -> tuple:
+    return (tuple(spec.states), spec.start, tuple((name, tuple(members)) for name, members in spec.groups),
+            tuple(spec.edges), tuple(spec.tag_size.items()), tuple(spec.size.items()), frozenset(spec.rect),
+            spec.tag_beside)
+
+
+def _plan(spec: Spec) -> tuple:
+    return _remember(_PLANS, _spec_key(spec), lambda: route(spec), 8)
+
+
+def _layout(spec: Spec, least: dict[str, Shape] | None = None) -> Layout:
+    key = (build_layout, _spec_key(spec), tuple(sorted((least or {}).items())))
+    layout = _remember(_LAYOUTS, key, lambda: build_layout(spec, least, _plan(spec)), 8)
     return replace(layout)  # a legend widens the returned copy only
 
 
-def machine_diagram(definition: MachineDefinition, labels: str = "auto", legend: bool = False,
-                    collapsed: Iterable[str] = (), focus: str | None = None) -> Digraph:
-    """Build the DOT graph. ``labels`` is ``"numbers"``, ``"text"`` or ``"auto"``.
+def _natural(spec: Spec) -> dict[str, Shape]:
+    """What each expanded module of a view needs by itself."""
+    return _remember(_SHAPES, _spec_key(spec), lambda: build_layout(spec, None, _plan(spec)).modules, 64)
 
-    ``legend`` appends a table explaining the numbered connections (for exported files).
-    ``collapsed`` names modules drawn as one node; ``focus`` shows a single module with its neighbours.
-    """
+
+def _module_shapes(definition: MachineDefinition, labels: str, names: list[str]) -> dict[str, Shape]:
+    """Inside sizes for the named modules that fit them both in the full diagram and in their own view, so a module
+    looks the same in either."""
+    full = _natural(_prepare(definition, labels, build_view(definition))[0])
+    result = {}
+    for name in names:
+        own = _natural(_prepare(definition, labels, build_view(definition, focus=name))[0]).get(name)
+        shape = full[name].merge(own) if name in full else own
+        if shape is not None:
+            result[name] = shape
+    return result
+
+
+def _prepare(definition: MachineDefinition, labels: str, view: View):
+    """The layout input for a view, with the tag markup and captions used to draw it."""
     grouped, lines, numbers = _connections(definition, labels)
-    view = build_view(definition, collapsed, focus)
     numbers = numbers or view.numbered_forced
     pairs = list(view.links)
     texts = {pair: _link_text(view, definition, lines, pair, view.links[pair]) for pair in pairs}
@@ -251,7 +278,20 @@ def machine_diagram(definition: MachineDefinition, labels: str = "auto", legend:
     spec = Spec(states=view.keys, start=view.start,
                 groups=[(m.name, [s for s in m.members if s in known]) for _, m in view.expanded],
                 edges=pairs, tag_size=tag_size, size=size, rect=rect, tag_beside=not numbers)
-    layout = _layout(spec)
+    return spec, numbers, pairs, texts, tag_html, captions, module_size
+
+
+def machine_diagram(definition: MachineDefinition, labels: str = "auto", legend: bool = False,
+                    collapsed: Iterable[str] = (), focus: str | None = None) -> Digraph:
+    """Build the DOT graph. ``labels`` is ``"numbers"``, ``"text"`` or ``"auto"``.
+
+    ``legend`` appends a table explaining the numbered connections (for exported files).
+    ``collapsed`` names modules drawn as one node; ``focus`` shows a single module with its neighbours.
+    """
+    view = build_view(definition, collapsed, focus)
+    spec, numbers, pairs, texts, tag_html, captions, module_size = _prepare(definition, labels, view)
+    names = [m.name for _, m in view.expanded]
+    layout = _layout(spec, _module_shapes(definition, labels, names) if names else None)
     entries = []
     if numbers:
         entries = [(n, _link_name(a), _link_name(b), texts[a, b]) for n, (a, b) in enumerate(pairs, 1)]

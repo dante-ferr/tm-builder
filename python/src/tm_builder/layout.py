@@ -79,6 +79,31 @@ class Layout:
     tags: dict[Edge, Point]
     loops: dict[str, list[Point]]
     start: list[Point]
+    # What every expanded module needs by itself (see Shape); views of one machine agree on the largest of these.
+    modules: dict[str, Shape] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Shape:
+    """Inside sizes of one module: widths of the lines between its rows and between its columns (borders included),
+    row heights and column widths, and the half sizes of its states. Laid out with at least these sizes, a module
+    looks the same in every view that shows it expanded."""
+    lines_h: tuple[float, ...]
+    lines_v: tuple[float, ...]
+    rows: tuple[float, ...]
+    cols: tuple[float, ...]
+    states: tuple[tuple[str, float, float], ...]
+    pads: tuple[tuple[float, ...], tuple[float, ...]] = ((), ())    # room above rows (self-loops), left of columns
+
+    def merge(self, other: Shape | None) -> Shape:
+        if other is None or (len(other.lines_h), len(other.lines_v)) != (len(self.lines_h), len(self.lines_v)):
+            return self
+        most = lambda a, b: tuple(map(max, a, b))
+        sizes = {s: (w, h) for s, w, h in other.states}
+        states = tuple((s, max(w, sizes.get(s, (0, 0))[0]), max(h, sizes.get(s, (0, 0))[1])) for s, w, h in self.states)
+        return Shape(most(self.lines_h, other.lines_h), most(self.lines_v, other.lines_v),
+                     most(self.rows, other.rows), most(self.cols, other.cols), states,
+                     (most(self.pads[0], other.pads[0]), most(self.pads[1], other.pads[1])))
 
 
 def text_width(text: str, size: float = 14.0) -> float:
@@ -98,10 +123,24 @@ class Block:
     boxed: bool
     label: list[str] = field(default_factory=list)
     shape: tuple[int, int] = (1, 1)
-    origin: tuple[int, int] = (0, 0)       # first cell (row, column) in the global grid
+    origin: tuple[int, int] = (0, 0)       # first cell (row, column) if all blocks shared one grid, for estimates
+    at: tuple[int, int] = (0, 0)           # (row, column) in the coarse grid of blocks
     cells: dict[str, tuple[int, int]] = field(default_factory=dict)
     shapes: list[tuple[int, int]] = field(default_factory=list)       # candidate shapes (rows, columns)
     fixed: dict[tuple[int, int], dict[str, tuple[int, int]]] = field(default_factory=dict)   # flow layouts per shape
+    # Geometry of the block's own region (see Grid): lines between its rows and columns, cell sizes, spans.
+    hb: list = field(default_factory=list)
+    vb: list = field(default_factory=list)
+    row_r: list = field(default_factory=list)
+    col_r: list = field(default_factory=list)
+    row_pad: list = field(default_factory=list)
+    col_pad: list = field(default_factory=list)
+    row_span: list = field(default_factory=list)
+    col_span: list = field(default_factory=list)
+    height: float = 0.0
+    width: float = 0.0
+    natural: tuple = ((), ())       # row heights and column widths before ``Grid.least``
+    own_pad: tuple = ((), ())       # row_pad and col_pad before ``Grid.least``
 
 
 def _shapes(n: int) -> list[tuple[int, int]]:
@@ -120,6 +159,12 @@ def _shapes(n: int) -> list[tuple[int, int]]:
         found.add((1, n))
     ranked = sorted(found, key=lambda s: (round((s[0] * s[1] - n) / n, 2), abs(math.log(s[1] / s[0]))))
     return ranked[:9]
+
+
+def _screen_shape(n: int, cell_w: float, cell_h: float) -> tuple[int, int]:
+    """The grid shape for n states closest to a wide screen."""
+    options = _shapes(n)
+    return min(options, key=lambda s: abs(math.log(s[1] * cell_w / (s[0] * cell_h) / 1.5)) + 0.4 * (s[0] * s[1] - n) / n)
 
 
 def _flow_order(spec: Spec, home: dict[str, int], count: int) -> list[int]:
@@ -544,15 +589,16 @@ def _flow_candidates(members: list[str], successors: dict[str, list[str]], roots
 @dataclass
 class Line:
     axis: int            # 0 horizontal line (y), 1 vertical line (x)
-    kind: str            # chan, gap, in
-    boundary: int
+    kind: str            # chan (between cells), in (inside a group box), edge (around loose states), gap (street)
     pad: float = 0.0     # reserved on the outer side for group labels
     extra: float = 0.0   # additional minimum width, e.g. for text labels
-    outer: bool = False  # first or last line of the axis
+    outer: bool = False  # street along the edge of the diagram
+    block: int = -1      # block whose cells the line runs between; -1 for streets
     id: int = 0
     tracks: int = 0
     lo: float = 0.0
     hi: float = 0.0
+    verts: list[int] = field(default_factory=list)   # vertices along the line, in order
 
     @property
     def mid(self) -> float:
@@ -561,7 +607,7 @@ class Line:
     @property
     def minimum(self) -> float:
         gap = GAP_MIN if self.outer else MODULE_GAP
-        return {"chan": CHAN_MIN, "gap": gap, "in": IN_MIN}[self.kind] + self.pad + self.extra
+        return {"chan": CHAN_MIN, "gap": gap, "in": IN_MIN, "edge": 0.0}[self.kind] + self.pad + self.extra
 
     @property
     def margin(self) -> float:
@@ -576,7 +622,7 @@ class Line:
 
 @dataclass
 class Path:
-    verts: list[tuple[int, int]]
+    verts: list[int]
     dirs: list[int]                  # travel direction of every move: start, between vertices, end
     start_seg: int
     end_seg: int
@@ -590,9 +636,13 @@ class Run:
     edge: Edge
     axis: int          # 0: lies on a horizontal line, 1: on a vertical line
     line: int
-    lo: float
-    hi: float
+    begin: tuple       # ("v", vertex) or ("s", segment): where the run starts and ends along its line
+    end: tuple
+    lo: float = 0.0
+    hi: float = 0.0
     track: int = 0
+    ports: list[tuple[int, int]] = field(default_factory=list)            # (port segment, lean)
+    joins: list[tuple[Run, int]] = field(default_factory=list)            # on a street: (run in a block, lean)
     stubs: list[tuple[float, int]] = field(default_factory=list)   # (position, -1 state before line / +1 after)
 
 
@@ -602,144 +652,207 @@ def compatible(a: Edge, b: Edge) -> bool:
 
 
 class Grid:
-    """Cells, channel lines and the segment graph used for routing."""
+    """Module regions, the streets between them, and the segment graph used for routing.
 
-    def __init__(self, spec: Spec, blocks: list[Block], total_rows: int, total_cols: int,
-                 cell_of: dict[str, tuple[int, int]], loops: set[str], size: dict[str, tuple[float, float]]):
+    Every block sits in one cell of a coarse grid (``Block.at``). Its rows, columns and the channels between them
+    are sized by that block alone, so a module is spaced the same in every view it appears in. Streets run between
+    the coarse rows and columns across the whole diagram. A block's channels end at the streets around it: a wire
+    from one module to another turns into a street and out of it again."""
+
+    def __init__(self, spec: Spec, blocks: list[Block], rows: int, cols: int, cell_of: dict[str, tuple[int, int]],
+                 home: dict[str, int], loops: set[str], size: dict[str, tuple[float, float]]):
         self.spec, self.blocks = spec, blocks
         self.loop_states = loops
         self.boxed = [b for b in blocks if b.boxed]
-        self.cell_of = cell_of
-        self.occupied = {cell: s for s, cell in cell_of.items()}
-        self.rows, self.cols = total_rows, total_cols
-        self.hb, self.hlines = self._lines(0, total_rows)
-        self.vb, self.vlines = self._lines(1, total_cols)
-        self.hn, self.vn = len(self.hlines), len(self.vlines)
-        self.row_r = [NODE_R] * total_rows
-        self.col_r = [NODE_R] * total_cols
-        self.row_pad = [0.0] * total_rows
-        self.col_pad = [0.0] * total_cols
+        self.cell_of, self.home = cell_of, home
+        self.rows, self.cols = rows, cols
+        self.lines: list[Line] = []
+        self.hs = [self._line(0, "gap", outer=k in (0, rows)) for k in range(rows + 1)]
+        self.vs = [self._line(1, "gap", outer=k in (0, cols)) for k in range(cols + 1)]
+        for b in blocks:
+            h, w = b.shape
+            border = "in" if b.boxed else "edge"
+            label = len(b.label) * LABEL_LINE + 8 if b.boxed else 0.0
+            b.hb = [self._line(0, border if k in (0, h) else "chan", pad=label if k == 0 else 0.0, block=b.index)
+                    for k in range(h + 1)]
+            b.vb = [self._line(1, border if k in (0, w) else "chan", block=b.index) for k in range(w + 1)]
+            b.row_r, b.col_r = [NODE_R] * h, [NODE_R] * w
+            b.row_pad, b.col_pad = [0.0] * h, [0.0] * w
+        self.occupied = {(home[s], r, c): s for s, (r, c) in cell_of.items()}
+        self.least: dict[int, Shape] = {}
         self.fit(size)
         for s, (r, c) in cell_of.items():
+            b = blocks[home[s]]
             if s in loops:
-                self.row_pad[r] = max(self.row_pad[r], 0.8 * LOOP_H + spec.tag_size[(s, s)][1] + 12)
+                b.row_pad[r] = max(b.row_pad[r], 0.8 * LOOP_H + spec.tag_size[(s, s)][1] + 12)
             if s == spec.start:
-                self.col_pad[c] = START_PAD
-        self.layout_axes()          # nominal geometry, used for segment costs
-        self.hseg_count = self.hn * (self.vn - 1)
-        # Vertex ownership by boxes.
-        self.owner = [[-1] * self.vn for _ in range(self.hn)]
-        self.box_lines: dict[int, tuple[int, int, int, int]] = {}
-        for b in self.boxed:
-            top, bottom = self.hb[b.origin[0]][-1], self.hb[b.origin[0] + b.shape[0]][0]
-            left, right = self.vb[b.origin[1]][-1], self.vb[b.origin[1] + b.shape[1]][0]
-            self.box_lines[b.index] = (top.id, bottom.id, left.id, right.id)
-            for i in range(top.id, bottom.id + 1):
-                for j in range(left.id, right.id + 1):
-                    self.owner[i][j] = b.index
-        self.cell_block = {}
+                b.col_pad[c] = START_PAD
         for b in blocks:
-            for r in range(b.origin[0], b.origin[0] + b.shape[0]):
-                for c in range(b.origin[1], b.origin[1] + b.shape[1]):
-                    self.cell_block[(r, c)] = b.index
+            b.own_pad = (list(b.row_pad), list(b.col_pad))
+        self.layout_axes()          # nominal geometry, used for segment costs
+        self._build_graph()
 
-    # -- lines ----------------------------------------------------------------------
-    def _lines(self, axis: int, total: int):
-        groups = []
-        for k in range(total + 1):
-            index = axis
-            tops = [b for b in self.boxed if b.origin[index] == k]
-            bottoms = [b for b in self.boxed if b.origin[index] + b.shape[index] == k]
-            group = []
-            if bottoms:
-                group.append(Line(axis, "in", k))
-            if k in (0, total) or tops or bottoms:
-                group.append(Line(axis, "gap", k, outer=k in (0, total)))
-            if tops:
-                pad = max(len(b.label) * LABEL_LINE + 8 for b in tops) if axis == 0 else 0.0
-                group.append(Line(axis, "in", k, pad=pad))
-            if not group:
-                group.append(Line(axis, "chan", k))
-            groups.append(group)
-        flat = [line for group in groups for line in group]
-        for i, line in enumerate(flat):
-            line.id = i
-        return groups, flat
+    def _line(self, axis: int, kind: str, **more) -> Line:
+        line = Line(axis, kind, id=len(self.lines), **more)
+        self.lines.append(line)
+        return line
+
+    def _build_graph(self):
+        self.verts: list[tuple[int, int]] = []          # (horizontal line, vertical line)
+        self.vertex: dict[tuple[int, int], int] = {}
+
+        def add(h: Line, v: Line):
+            if (h.id, v.id) not in self.vertex:
+                self.vertex[(h.id, v.id)] = len(self.verts)
+                h.verts.append(len(self.verts))
+                v.verts.append(len(self.verts))
+                self.verts.append((h.id, v.id))
+        for h in self.hs:
+            for v in self.vs:
+                add(h, v)
+        for b in self.blocks:
+            R, C = b.at
+            for h in b.hb:
+                add(h, self.vs[C])
+                add(h, self.vs[C + 1])
+                for v in b.vb:
+                    add(h, v)
+            for v in b.vb:
+                add(self.hs[R], v)
+                add(self.hs[R + 1], v)
+        for line in self.lines:
+            line.verts.sort(key=lambda n: self.lines[self.verts[n][1 - line.axis]].mid)
+        self.vx = [self.lines[v].mid for _, v in self.verts]
+        self.vy = [self.lines[h].mid for h, _ in self.verts]
+        self.seg_line: list[int] = []
+        self.seg_ends: list[tuple[int, int]] = []
+        self.nbr: list[list] = [[None] * 4 for _ in self.verts]
+        for line in self.lines:
+            forward, back = (RIGHT, LEFT) if line.axis == 0 else (DOWN, UP)
+            for a, b in zip(line.verts, line.verts[1:]):
+                seg = len(self.seg_line)
+                self.seg_line.append(line.id)
+                self.seg_ends.append((a, b))
+                self.nbr[a][forward] = (b, seg)
+                self.nbr[b][back] = (a, seg)
+        # Crossings inside a group box belong to it.
+        self.owner = [-1] * len(self.verts)
+        for b in self.boxed:
+            for h in b.hb:
+                for v in b.vb:
+                    self.owner[self.vertex[(h.id, v.id)]] = b.index
+        self.centre = {s: self.node_centre(s) for s in self.cell_of}
 
     def fit(self, size: dict[str, tuple[float, float]]):
+        for b in self.blocks:
+            b.row_r, b.col_r = [NODE_R] * b.shape[0], [NODE_R] * b.shape[1]
         for s, (r, c) in self.cell_of.items():
-            self.col_r[c] = max(self.col_r[c], size[s][0])
-            self.row_r[r] = max(self.row_r[r], size[s][1])
+            b = self.blocks[self.home[s]]
+            b.col_r[c] = max(b.col_r[c], size[s][0])
+            b.row_r[r] = max(b.row_r[r], size[s][1])
 
     def layout_axes(self):
-        """Assign coordinates from the current track counts."""
-        def place(by_boundary, sizes):
+        """Assign coordinates from the current track counts: each block by itself, then the streets around them."""
+        def place(lines, sizes, least_lines, least_sizes):
             at, spans = 0.0, []
-            for k, group in enumerate(by_boundary):
-                for line in group:
-                    line.lo, line.hi = at, at + line.width()
-                    at = line.hi
+            for k, line in enumerate(lines):
+                line.lo, line.hi = at, at + max(line.width(), least_lines[k] if least_lines else 0.0)
+                at = line.hi
                 if k < len(sizes):
-                    spans.append((at, at + sizes[k]))
-                    at += sizes[k]
+                    size = max(sizes[k], least_sizes[k] if least_sizes else 0.0)
+                    spans.append((at, at + size))
+                    at += size
             return spans, at
-        row_sizes = [2 * self.row_r[r] + self.row_pad[r] for r in range(self.rows)]
-        col_sizes = [2 * self.col_r[c] + self.col_pad[c] for c in range(self.cols)]
-        self.row_span, self.height = place(self.hb, row_sizes)
-        self.col_span, self.width = place(self.vb, col_sizes)
-        self.hpos = [line.mid for line in self.hlines]
-        self.vpos = [line.mid for line in self.vlines]
 
-    def track_coord(self, axis: int, line: int, track: int) -> float:
-        ln = (self.hlines if axis == 0 else self.vlines)[line]
+        row_h, col_w = [0.0] * self.rows, [0.0] * self.cols
+        for b in self.blocks:
+            least = self.least.get(b.index)
+            b.row_pad, b.col_pad = (list(pad) for pad in b.own_pad)
+            if least and least.pads[0]:
+                b.row_pad = list(map(max, b.row_pad, least.pads[0]))
+                b.col_pad = list(map(max, b.col_pad, least.pads[1]))
+            rows = [2 * r + p for r, p in zip(b.row_r, b.row_pad)]
+            cols = [2 * r + p for r, p in zip(b.col_r, b.col_pad)]
+            b.natural = (rows, cols)
+            b.row_span, b.height = place(b.hb, rows, least and least.lines_h, least and least.rows)
+            b.col_span, b.width = place(b.vb, cols, least and least.lines_v, least and least.cols)
+            row_h[b.at[0]] = max(row_h[b.at[0]], b.height)
+            col_w[b.at[1]] = max(col_w[b.at[1]], b.width)
+
+        def streets(lines, sizes):
+            at, starts = 0.0, []
+            for k, line in enumerate(lines):
+                line.lo, line.hi = at, at + line.width()
+                at = line.hi
+                if k < len(sizes):
+                    starts.append(at)
+                    at += sizes[k]
+            return starts, at
+        top, self.height = streets(self.hs, row_h)
+        left, self.width = streets(self.vs, col_w)
+        for b in self.blocks:
+            dy, dx = top[b.at[0]], left[b.at[1]]
+            for line in b.hb:
+                line.lo, line.hi = line.lo + dy, line.hi + dy
+            for line in b.vb:
+                line.lo, line.hi = line.lo + dx, line.hi + dx
+            b.row_span = [(lo + dy, hi + dy) for lo, hi in b.row_span]
+            b.col_span = [(lo + dx, hi + dx) for lo, hi in b.col_span]
+
+    def node_centre(self, state: str) -> Point:
+        """The middle of a state's cell, below the room kept for a self-loop or right of the start arrow."""
+        b, (r, c) = self.blocks[self.home[state]], self.cell_of[state]
+        (x0, x1), (y0, y1) = b.col_span[c], b.row_span[r]
+        return ((x0 + b.col_pad[c] + x1) / 2, (y0 + b.row_pad[r] + y1) / 2)
+
+    def shapes(self, size: dict[str, tuple[float, float]]) -> dict[str, Shape]:
+        """What every boxed block needs by itself in the current geometry."""
+        result = {}
+        for b in self.boxed:
+            rows, cols = b.natural
+            result[b.name] = Shape(tuple(line.width() for line in b.hb), tuple(line.width() for line in b.vb),
+                                   tuple(rows), tuple(cols), tuple((s, *size[s]) for s in b.members),
+                                   (tuple(b.own_pad[0]), tuple(b.own_pad[1])))
+        return result
+
+    def streets(self, axis: int) -> list[Line]:
+        return self.hs if axis == 0 else self.vs
+
+    def track_coord(self, line: int, track: int) -> float:
+        ln = self.lines[line]
         lo = ln.lo + ln.pad
         return lo + (ln.hi - lo - ln.tracks * TRACK) / 2 + (track + 0.5) * TRACK
 
+    def point(self, line: int, ref: tuple) -> float:
+        """Position along a line of a vertex ("v", n) or of the middle of a segment ("s", n), in the current geometry."""
+        if ref[0] == "s":
+            a, b = self.seg_ends[ref[1]]
+            return (self.point(line, ("v", a)) + self.point(line, ("v", b))) / 2
+        return self.lines[self.verts[ref[1]][1 - self.lines[line].axis]].mid
+
     # -- segments -------------------------------------------------------------------
-    def hseg(self, i: int, j: int) -> int:
-        return i * (self.vn - 1) + j
-
-    def vseg(self, j: int, i: int) -> int:
-        return self.hseg_count + j * (self.hn - 1) + i
-
     def seg_length(self, seg: int) -> float:
-        if seg < self.hseg_count:
-            j = seg % (self.vn - 1)
-            return abs(self.vpos[j + 1] - self.vpos[j]) / 10
-        i = (seg - self.hseg_count) % (self.hn - 1)
-        return abs(self.hpos[i + 1] - self.hpos[i]) / 10
+        a, b = self.seg_ends[seg]
+        return (abs(self.vx[a] - self.vx[b]) + abs(self.vy[a] - self.vy[b])) / 10
 
     def endpoints(self, seg: int):
-        if seg < self.hseg_count:
-            i, j = divmod(seg, self.vn - 1)
-            return (i, j), (i, j + 1), True
-        j, i = divmod(seg - self.hseg_count, self.hn - 1)
-        return (i, j), (i + 1, j), False
+        a, b = self.seg_ends[seg]
+        return a, b, self.lines[self.seg_line[seg]].axis == 0
 
-    def move(self, i: int, j: int, d: int):
-        di, dj = STEP[d]
-        ni, nj = i + di, j + dj
-        if not (0 <= ni < self.hn and 0 <= nj < self.vn):
-            return None
-        if d == RIGHT:
-            seg = self.hseg(i, j)
-        elif d == LEFT:
-            seg = self.hseg(i, j - 1)
-        elif d == DOWN:
-            seg = self.vseg(j, i)
-        else:
-            seg = self.vseg(j, i - 1)
-        return ni, nj, seg
+    def move(self, v: int, d: int):
+        return self.nbr[v][d]
+
+    def _at(self, h: Line, v: Line) -> int:
+        return self.vertex[(h.id, v.id)]
 
     def ports(self, state: str, loops: set[str]) -> dict[int, int]:
-        r, c = self.cell_of[state]
-        top, bottom = self.hb[r][-1], self.hb[r + 1][0]
-        left, right = self.vb[c][-1], self.vb[c + 1][0]
+        b, (r, c) = self.blocks[self.home[state]], self.cell_of[state]
+        top, bottom, left, right = b.hb[r], b.hb[r + 1], b.vb[c], b.vb[c + 1]
         result = {
-            UP: self.hseg(top.id, left.id),
-            DOWN: self.hseg(bottom.id, left.id),
-            LEFT: self.vseg(left.id, top.id),
-            RIGHT: self.vseg(right.id, top.id),
+            UP: self.nbr[self._at(top, left)][RIGHT][1],
+            DOWN: self.nbr[self._at(bottom, left)][RIGHT][1],
+            LEFT: self.nbr[self._at(top, left)][DOWN][1],
+            RIGHT: self.nbr[self._at(top, right)][DOWN][1],
         }
         if state in loops:
             del result[UP]
@@ -747,6 +860,9 @@ class Grid:
 
     # -- straight connections ---------------------------------------------------------
     def straight_cells(self, a: str, b: str) -> list[tuple[int, int]] | None:
+        """Cells between two states in one row or column of the same block, or None if they cannot be joined."""
+        if self.home[a] != self.home[b]:
+            return None
         (ra, ca), (rb, cb) = self.cell_of[a], self.cell_of[b]
         if ra == rb:
             lo, hi = sorted((ca, cb))
@@ -758,30 +874,20 @@ class Grid:
             return None
         if ca == cb and (a if ra > rb else b) in self.loop_states:
             return None        # the top of a looping state belongs to its self-loop
-        ours = {self.cell_block[self.cell_of[a]], self.cell_block[self.cell_of[b]]}
-        for cell in between:
-            if cell in self.occupied:
-                return None
-            block = self.cell_block.get(cell)
-            if block is not None and block not in ours and self.blocks[block].boxed:
-                return None
+        block = self.home[a]
+        if any((block, r, c) in self.occupied for r, c in between):
+            return None
         return between
 
     def straight_crossings(self, a: str, b: str) -> list[int]:
         """Segments crossed by a straight wire between two aligned cells."""
+        blk = self.blocks[self.home[a]]
         (ra, ca), (rb, cb) = self.cell_of[a], self.cell_of[b]
-        crossed = []
         if ra == rb:
             lo, hi = sorted((ca, cb))
-            line = self.hb[ra][-1].id
-            for j in range(self.vb[lo + 1][0].id, self.vb[hi][-1].id + 1):
-                crossed.append(self.vseg(j, line))
-        else:
-            lo, hi = sorted((ra, rb))
-            line = self.vb[ca][-1].id
-            for i in range(self.hb[lo + 1][0].id, self.hb[hi][-1].id + 1):
-                crossed.append(self.hseg(i, line))
-        return crossed
+            return [self.nbr[self._at(blk.hb[ra], blk.vb[k])][DOWN][1] for k in range(lo + 1, hi + 1)]
+        lo, hi = sorted((ra, rb))
+        return [self.nbr[self._at(blk.hb[k], blk.vb[ca])][RIGHT][1] for k in range(lo + 1, hi + 1)]
 
 
 class Router:
@@ -799,8 +905,8 @@ class Router:
         self.paths: dict[Edge, Path] = {}
         self.straight: dict[Edge, list[int]] = {}
 
-    def zone_cost(self, edge: Edge, i: int, j: int) -> float:
-        own = self.grid.owner[i][j]
+    def zone_cost(self, edge: Edge, v: int) -> float:
+        own = self.grid.owner[v]
         a, b = self.home[edge[0]], self.home[edge[1]]
         if own >= 0:
             return 0.0 if own in (a, b) else FOREIGN
@@ -828,15 +934,15 @@ class Router:
         parent: dict[tuple[int, int, int], object] = {}
         counter = 0
         for side, seg in self.port_cache[a].items():
-            (i1, j1), (i2, j2), horizontal = g.endpoints(seg)
+            v1, v2, horizontal = g.endpoints(seg)
             half = g.seg_length(seg) / 2
             base = half + BEND_STUB + PORT_LOAD * (self.out_load[(a, side)] + self.in_load[(a, side)])
-            for (vi, vj), d in (((i2, j2), RIGHT if horizontal else DOWN), ((i1, j1), LEFT if horizontal else UP)):
-                cost = base + self.zone_cost(edge, vi, vj)
-                key = (vi, vj, d)
+            for v, d in ((v2, RIGHT if horizontal else DOWN), (v1, LEFT if horizontal else UP)):
+                cost = base + self.zone_cost(edge, v)
+                key = (v, d)
                 if cost < best.get(key, math.inf):
                     best[key] = cost
-                    parent[key] = (side, seg)
+                    parent[key] = ("start", side, seg)
                     counter += 1
                     heapq.heappush(heap, (cost, counter, key))
         finish: tuple[float, object] = (math.inf, None)
@@ -846,27 +952,27 @@ class Router:
                 break
             if cost > best.get(key, math.inf):
                 continue
-            i, j, d = key
+            v, d = key
             for nd in (d, (d + 1) % 4, (d + 3) % 4):
-                step = g.move(i, j, nd)
+                step = g.move(v, nd)
                 if step is None:
                     continue
-                ni, nj, seg = step
+                nv, seg = step
                 sign = 1 if nd in (RIGHT, DOWN) else -1
                 turn = 0.0
                 if nd != d:
                     turn = BEND
                 else:
                     other = "v" if d in (LEFT, RIGHT) else "h"
-                    turn = CROSS * self.through[((i, j), other)]
+                    turn = CROSS * self.through[(v, other)]
                 seg_cost = self.usage_cost(edge, seg, sign)
                 if seg in targets:
                     side = targets[seg]
                     total = cost + turn + seg_cost / 2 + BEND_STUB + PORT_LOAD * self.out_load[(b, side)]
                     if total < finish[0]:
                         finish = (total, (key, nd, seg, side))
-                total = cost + turn + seg_cost + self.zone_cost(edge, ni, nj)
-                nkey = (ni, nj, nd)
+                total = cost + turn + seg_cost + self.zone_cost(edge, nv)
+                nkey = (nv, nd)
                 if total < best.get(nkey, math.inf):
                     best[nkey] = total
                     parent[nkey] = key
@@ -877,21 +983,20 @@ class Router:
         total, (key, nd, end_seg, end_side) = finish
         chain = []
         node = key
-        while not (len(parent[node]) == 2 and isinstance(parent[node][0], int)):
+        while parent[node][0] != "start":
             chain.append(node)
             node = parent[node]
         chain.append(node)
-        start_side, start_seg = parent[node]
+        _, start_side, start_seg = parent[node]
         chain.reverse()
-        verts = [(k[0], k[1]) for k in chain]
-        dirs = [k[2] for k in chain] + [nd]
+        verts = [k[0] for k in chain]
+        dirs = [k[1] for k in chain] + [nd]
         return Path(verts, dirs, start_seg, end_seg, start_side, end_side, total)
 
     def _segments(self, path: Path):
         yield path.start_seg, path.dirs[0]
         for k in range(len(path.verts) - 1):
-            i, j = path.verts[k]
-            yield self.grid.move(i, j, path.dirs[k + 1])[2], path.dirs[k + 1]
+            yield self.grid.move(path.verts[k], path.dirs[k + 1])[1], path.dirs[k + 1]
         yield path.end_seg, path.dirs[-1]
 
     def add(self, edge: Edge, path: Path, amount: int = 1):
@@ -927,8 +1032,8 @@ class Router:
         edges = [e for e in self.id_of if e[0] != e[1]]
 
         def span(e):
-            (ra, ca), (rb, cb) = g.cell_of[e[0]], g.cell_of[e[1]]
-            return abs(ra - rb) + abs(ca - cb)
+            (xa, ya), (xb, yb) = g.centre[e[0]], g.centre[e[1]]
+            return round((abs(xa - xb) + abs(ya - yb)) / 40)
         edges.sort(key=lambda e: (span(e), self.id_of[e]))
         for _ in range(rounds):
             for edge in edges:
@@ -947,8 +1052,14 @@ class Router:
 # --------------------------------------------------------------------------- main
 
 
-def build_layout(spec: Spec) -> Layout:
-    rng = random.Random(11)
+def build_layout(spec: Spec, least: dict[str, Shape] | None = None, plan: tuple | None = None) -> Layout:
+    """Lay out a diagram. ``least`` gives modules (by name) at least these inside sizes; ``plan`` is ``route(spec)``
+    if already known."""
+    return assemble(plan or route(spec), least)
+
+
+def route(spec: Spec) -> tuple:
+    """Place blocks and states and route every wire; ``assemble`` then turns the result into geometry."""
     states = spec.states
     known = set(states)
     boxed_groups = [(name, [s for s in members if s in known]) for name, members in spec.groups]
@@ -1026,6 +1137,10 @@ def build_layout(spec: Spec) -> Layout:
             use_flow.add(b.index)
             b.shapes = [shape for shape, _, _ in options]
             b.fixed = {shape: cells for shape, cells, _ in options}
+    # A module keeps its own shape whatever else is shown, so it looks the same in every view.
+    for b in blocks:
+        if b.boxed:
+            b.shapes = b.shapes[:1] or [_screen_shape(len(b.members), cell_w, cell_h)]
 
     weights: dict[tuple[int, int], int] = defaultdict(int)
     for a, b in edges:
@@ -1036,6 +1151,7 @@ def build_layout(spec: Spec) -> Layout:
     col_start = [sum(col_w[:i]) for i in range(len(col_w))]
     for b in blocks:
         r, c = where[b.index]
+        b.at = (r, c)
         b.origin = (row_start[r], col_start[c])
         if b.boxed:
             width, lines, current = max(80.0, b.shape[1] * cell_w - 24), [], ""
@@ -1048,7 +1164,8 @@ def build_layout(spec: Spec) -> Layout:
                     current = trial
             b.label = lines + [current]
 
-    # Cell assignment, refined while looking at where the other blocks ended up.
+    # Cell assignment. Modules are placed by their own links only, so they look the same in every view; loose
+    # states (and collapsed modules) also lean towards what they link to.
     where_cell: dict[str, tuple[float, float]] = {}
     for b in blocks:
         centre = (b.origin[0] + (b.shape[0] - 1) / 2, b.origin[1] + (b.shape[1] - 1) / 2)
@@ -1059,35 +1176,43 @@ def build_layout(spec: Spec) -> Layout:
             b.cells = {s: (b.origin[0] + r, b.origin[1] + c) for s, (r, c) in b.fixed[b.shape].items()}
             where_cell.update(b.cells)
     start_block = blocks[home[spec.start]] if spec.start else None
-    for _ in range(3):
-        for b in blocks:
-            if b.index in use_flow:
-                continue
-            seen, seed = set(), []
-            roots = [s for s in b.members if s == spec.start or any(home[o] != b.index for o in external[s])]
-            queue = deque(roots or b.members[:1])
-            seen.update(queue)
-            while queue or len(seen) < len(b.members):
-                if not queue:
-                    nxt = next(s for s in b.members if s not in seen)
-                    seen.add(nxt)
-                    queue.append(nxt)
-                s = queue.popleft()
-                seed.append(s)
-                for o in internal[s]:
-                    if o not in seen:
-                        seen.add(o)
-                        queue.append(o)
-            ext = {s: [where_cell[o] for o in external[s]] for s in b.members}
+    for b in sorted(blocks, key=lambda b: not b.boxed):
+        if b.index in use_flow:
+            continue
+        seen, seed = set(), []
+        roots = [s for s in b.members if s == spec.start or any(home[o] != b.index for o in external[s])]
+        queue = deque(roots or b.members[:1])
+        seen.update(queue)
+        while queue or len(seen) < len(b.members):
+            if not queue:
+                nxt = next(s for s in b.members if s not in seen)
+                seen.add(nxt)
+                queue.append(nxt)
+            s = queue.popleft()
+            seed.append(s)
+            for o in internal[s]:
+                if o not in seen:
+                    seen.add(o)
+                    queue.append(o)
+        ext = {s: [] if b.boxed else [where_cell[o] for o in external[s]] for s in b.members}
+        rng = random.Random(11)
+        for _ in range(3):
             _assign_cells(b, {s: internal[s] for s in b.members}, ext, rng, seed,
                           (-1.5, -1.5) if b is start_block else None, spec.start)
-            where_cell.update(b.cells)
-    cell_of = {s: (int(c[0]), int(c[1])) for s, c in where_cell.items()}
+        where_cell.update(b.cells)
+    cell_of = {s: (int(where_cell[s][0]) - b.origin[0], int(where_cell[s][1]) - b.origin[1])
+               for b in blocks for s in b.members}
 
-    grid = Grid(spec, blocks, sum(row_h), sum(col_w), cell_of, loops, size)
+    grid = Grid(spec, blocks, len(row_h), len(col_w), cell_of, home, loops, size)
     router = Router(grid, loops, id_of, home)
     router.route_all()
-    return _assemble(spec, grid, router, size, loops, id_of)
+    return spec, grid, router, size, loops, id_of
+
+
+def assemble(plan: tuple, least: dict[str, Shape] | None = None) -> Layout:
+    spec, grid, router, size, loops, id_of = plan
+    grid.least = {b.index: least[b.name] for b in grid.boxed if least and b.name in least}
+    return _assemble(spec, grid, router, dict(size), loops, id_of)
 
 
 # ------------------------------------------------------------------------ geometry
@@ -1096,108 +1221,88 @@ def build_layout(spec: Spec) -> Layout:
 def _runs(grid: Grid, router: Router) -> dict[Edge, list[Run]]:
     result = {}
     for edge, path in router.paths.items():
-        moves = []
-        for k, (seg, d) in enumerate(router._segments(path)):
-            moves.append((seg, d, k == 0, k == len(path.dirs) - 1))
+        moves = list(router._segments(path))
         runs: list[Run] = []
-        for seg, d, first, last in moves:
-            if seg < grid.hseg_count:
-                i, j = divmod(seg, grid.vn - 1)
-                line, axis, a, b = i, 0, j, j + 1
+        for k, (seg, d) in enumerate(moves):
+            line = grid.seg_line[seg]
+            a, b = grid.seg_ends[seg]
+            begin, end = (("v", a), ("v", b)) if d in (RIGHT, DOWN) else (("v", b), ("v", a))
+            if k == 0:
+                begin = ("s", seg)
+            if k == len(moves) - 1:
+                end = ("s", seg)
+            if runs and runs[-1].line == line:
+                runs[-1].end = end
             else:
-                j, i = divmod(seg - grid.hseg_count, grid.hn - 1)
-                line, axis, a, b = j, 1, i, i + 1
-            begin, end = (a, b) if d in (RIGHT, DOWN) else (b, a)
-            if first:
-                begin = (a + b) / 2
-            if last:
-                end = (a + b) / 2
-            if runs and runs[-1].axis == axis and runs[-1].line == line:
-                run = runs[-1]
-                run.lo, run.hi = min(run.lo, begin, end), max(run.hi, begin, end)
-            else:
-                runs.append(Run(edge, axis, line, min(begin, end), max(begin, end)))
+                runs.append(Run(edge, grid.lines[line].axis, line, begin, end))
         # Where the wire leaves or enters its state; a state attached on its right or bottom side lies before the line.
-        first, last = moves[0], moves[-1]
-        runs[0].stubs.append((_port_middle(grid, first[0]), -1 if path.start_side in (RIGHT, DOWN) else 1))
-        runs[-1].stubs.append((_port_middle(grid, last[0]), -1 if path.end_side in (RIGHT, DOWN) else 1))
+        runs[0].ports.append((moves[0][0], -1 if path.start_side in (RIGHT, DOWN) else 1))
+        runs[-1].ports.append((moves[-1][0], -1 if path.end_side in (RIGHT, DOWN) else 1))
+        # Where it turns from a street into a block: blocks left of or above the street lie before it.
+        for k, run in enumerate(runs):
+            street = grid.lines[run.line]
+            if street.block >= 0:
+                continue
+            for other in runs[k - 1:k] + runs[k + 1:k + 2]:
+                block = grid.lines[other.line].block
+                if block >= 0:
+                    at = grid.blocks[block].at[street.axis]
+                    run.joins.append((other, -1 if at < grid.streets(street.axis).index(street) else 1))
         result[edge] = runs
     return result
 
 
-def _port_middle(grid: Grid, seg: int) -> float:
-    if seg < grid.hseg_count:
-        return seg % (grid.vn - 1) + 0.5
-    return (seg - grid.hseg_count) % (grid.hn - 1) + 0.5
+def _measure(grid: Grid, runs: list[Run]) -> None:
+    """Positions of runs and their stubs along their lines, in the current geometry."""
+    for run in runs:
+        a, b = grid.point(run.line, run.begin), grid.point(run.line, run.end)
+        run.lo, run.hi = min(a, b), max(a, b)
+        run.stubs = [(grid.point(run.line, ("s", seg)), lean) for seg, lean in run.ports]
+        run.stubs += [(grid.track_coord(other.line, other.track), lean) for other, lean in run.joins]
 
 
 def _order_tracks(tracks: list[list[Run]]) -> list[list[Run]]:
-    """Put tracks with a stub to the state before the line ahead of tracks with a stub, at the same spot, to the
-    state after it. Otherwise the two stubs (both at the height of their states' centres) run over each other.
-    A run that makes the constraints contradictory moves to a track of its own."""
-    tracks = [list(members) for members in tracks]
-    for _ in range(sum(len(members) for members in tracks)):
-        order, involved = _try_order(tracks)
-        if order is not None:
-            return [tracks[t] for t in order]
-        movable = [(m.hi - m.lo, t, m) for t, members in enumerate(tracks) if len(members) > 1
-                   for m in members if id(m) in involved]
-        if not movable:
-            break
-        _, t, run = min(movable, key=lambda item: (item[0], item[1]))
-        tracks[t].remove(run)
-        tracks.append([run])
-    return tracks
-
-
-def _try_order(tracks: list[list[Run]]):
-    at: dict[float, list[tuple[int, int, Run]]] = defaultdict(list)
-    for t, members in enumerate(tracks):
-        for m in members:
-            for position, side in m.stubs:
-                at[position].append((t, side, m))
+    """Put tracks with a stub to the side before the line ahead of tracks with a stub to the side after it, where
+    the two stubs are closer than WIRE_GAP along the line. Otherwise they run over or along each other: stubs to
+    states at the same spot, or turns into the blocks on both sides of a street. When the wanted order is
+    contradictory, the tracks that wait on the fewest others go first; stubs into states that still pass each other
+    are shifted apart later (``_attach_offsets``)."""
     after: dict[int, set[int]] = defaultdict(set)
-    involved: set = set()
-    for ends in at.values():
-        for t, side, m in ends:
-            for u, other, n in ends:
-                if side < 0 < other and t != u:
-                    after[t].add(u)
-                    involved.update((id(m), id(n)))
+    ends = sorted((position, side, t) for t, members in enumerate(tracks) for m in members for position, side in m.stubs)
+    for k, (position, side, t) in enumerate(ends):
+        for other_position, other, u in ends[k + 1:]:
+            if other_position - position >= WIRE_GAP - 1e-6:
+                break
+            if t != u and side != other:
+                before, later = (t, u) if side < 0 else (u, t)
+                after[before].add(later)
     if not after:
-        return list(range(len(tracks))), involved
+        return tracks
     blocked = [0] * len(tracks)
     for t, later in after.items():
         for u in later:
             blocked[u] += 1
-    ready = [t for t in range(len(tracks)) if not blocked[t]]
-    heapq.heapify(ready)
-    order = []
-    while ready:
-        t = heapq.heappop(ready)
+    order, done = [], set()
+    while len(order) < len(tracks):
+        t = min((u for u in range(len(tracks)) if u not in done), key=lambda u: (blocked[u], u))
         order.append(t)
+        done.add(t)
         for u in after.get(t, ()):
             blocked[u] -= 1
-            if not blocked[u]:
-                heapq.heappush(ready, u)
-    return (order if len(order) == len(tracks) else None), involved
+    return [tracks[t] for t in order]
 
 
-def _assign_tracks(grid: Grid, runs_by_edge: dict[Edge, list[Run]], id_of: dict[Edge, int]) -> None:
-    by_line: dict[tuple[int, int], list[Run]] = defaultdict(list)
-    for runs in runs_by_edge.values():
-        for run in runs:
-            by_line[(run.axis, run.line)].append(run)
-    for line in grid.hlines + grid.vlines:
-        line.tracks = 0
-    for (axis, index), runs in by_line.items():
-        runs.sort(key=lambda r: (r.lo, -r.hi, id_of[r.edge]))
+def _assign_tracks(grid: Grid, runs: list[Run], id_of: dict[Edge, int]) -> None:
+    by_line: dict[int, list[Run]] = defaultdict(list)
+    for run in runs:
+        by_line[run.line].append(run)
+    for index, members_of_line in by_line.items():
+        members_of_line.sort(key=lambda r: (r.lo, -r.hi, id_of[r.edge]))
         tracks: list[list[Run]] = []
-        for run in runs:
-            for t, members in enumerate(tracks):
+        for run in members_of_line:
+            for members in tracks:
                 if all(m.hi < run.lo or m.lo > run.hi or compatible(m.edge, run.edge) for m in members):
                     members.append(run)
-                    run.track = t
                     break
             else:
                 tracks.append([run])
@@ -1205,23 +1310,34 @@ def _assign_tracks(grid: Grid, runs_by_edge: dict[Edge, list[Run]], id_of: dict[
         for t, members in enumerate(tracks):
             for m in members:
                 m.track = t
-        (grid.hlines if axis == 0 else grid.vlines)[index].tracks = len(tracks)
+        grid.lines[index].tracks = len(tracks)
 
 
 def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Layout:
+    for line in grid.lines:
+        line.extra = 0.0
+    # Lanes inside blocks first: they fix each block's geometry, and with it the order of everything along the
+    # streets, which get their lanes last.
     runs_by_edge = _runs(grid, router)
-    _assign_tracks(grid, runs_by_edge, id_of)
+    every = [run for runs in runs_by_edge.values() for run in runs]
+    inner = [run for run in every if grid.lines[run.line].block >= 0]
+    streets = [run for run in every if grid.lines[run.line].block < 0]
+    for line in grid.lines:
+        line.tracks = 0
+    _measure(grid, inner)
+    _assign_tracks(grid, inner, id_of)
     if spec.tag_beside:
         for edge in router.straight:
             (ra, ca), (rb, cb) = grid.cell_of[edge[0]], grid.cell_of[edge[1]]
+            blk = grid.blocks[grid.home[edge[0]]]
             w, h = spec.tag_size[edge]
             if ra == rb:
                 lo, hi = sorted((ca, cb))
-                lines = [ln for k in range(lo + 1, hi + 1) for ln in grid.vb[k]]
+                lines = blk.vb[lo + 1:hi + 1]
                 need = w + 16
             else:
                 lo, hi = sorted((ra, rb))
-                lines = [ln for k in range(lo + 1, hi + 1) for ln in grid.hb[k]]
+                lines = blk.hb[lo + 1:hi + 1]
                 need = h + 14
             gap = need - sum(ln.width() for ln in lines)
             if gap > 0:
@@ -1265,13 +1381,21 @@ def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Lay
         else:
             r = max(rw, need + 5)
             size[state] = (r, r)
+    natural_size = dict(size)
+    for shape in grid.least.values():
+        for state, rw, rh in shape.states:
+            if state in size:
+                size[state] = (max(size[state][0], rw), max(size[state][1], rh))
     grid.fit(size)
     grid.layout_axes()
+    _measure(grid, streets)
+    _assign_tracks(grid, streets, id_of)
+    grid.layout_axes()
+    natural = grid.shapes(natural_size)
 
     nodes = {}
-    for s, (r, c) in grid.cell_of.items():
-        x = grid.col_span[c][0] + grid.col_pad[c] + grid.col_r[c]
-        y = grid.row_span[r][0] + grid.row_pad[r] + grid.row_r[r]
+    for s in grid.cell_of:
+        x, y = grid.node_centre(s)
         nodes[s] = (x, y, size[s][0], size[s][1])
 
     def on_edge(state: str, side: int, offset: float) -> Point:
@@ -1300,7 +1424,7 @@ def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Lay
     for edge, path in router.paths.items():
         runs = runs_by_edge[edge]
         start, end = attach[("start", edge)], attach[("end", edge)]
-        coords = [grid.track_coord(run.axis, run.line, run.track) for run in runs]
+        coords = [grid.track_coord(run.line, run.track) for run in runs]
         pts = [start, (coords[0], start[1]) if runs[0].axis == 1 else (start[0], coords[0])]
         for k in range(len(runs) - 1):
             pts.append((coords[k], coords[k + 1]) if runs[k].axis == 1 else (coords[k + 1], coords[k]))
@@ -1310,9 +1434,8 @@ def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Lay
 
     boxes = []
     for b in grid.boxed:
-        top, bottom, left, right = grid.box_lines[b.index]
-        x0, x1 = grid.vlines[left].lo, grid.vlines[right].hi
-        y0, y1 = grid.hlines[top].lo, grid.hlines[bottom].hi
+        x0, x1 = b.vb[0].lo, b.vb[-1].hi
+        y0, y1 = b.hb[0].lo, b.hb[-1].hi
         boxes.append([b.name, x0, y0, x1, y1, (0.0, 0.0), b.label])
 
     start_line: list[Point] = []
@@ -1333,7 +1456,8 @@ def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Lay
         b_end = (b[0] + out[0] * ARROW, b[1] + out[1] * ARROW)
         loop_paths[s] = [a, (a[0] - 0.9 * r, a[1] - height), (b_end[0] + 0.9 * r, b_end[1] - height), b_end, b]
 
-    layout = Layout(grid.width, grid.height, nodes, [tuple(b) for b in boxes], wires, {}, loop_paths, start_line)
+    layout = Layout(grid.width, grid.height, nodes, [tuple(b) for b in boxes], wires, {}, loop_paths, start_line,
+                    natural)
     _place_labels_and_tags(spec, layout, grid, loops)
     return layout
 
