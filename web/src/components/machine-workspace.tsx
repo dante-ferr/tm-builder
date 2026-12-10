@@ -8,6 +8,7 @@ import {LibraryPanel} from './library-panel';
 import {MachineEditor} from './machine-editor';
 import {PlaybackPanel} from './playback-panel';
 import {Icon} from './icon';
+import {SidebarProvider} from './sidebar-page';
 import {LimitReachedDialog} from './limit-reached-dialog';
 
 const themeCycle: Record<Theme, {next: Theme; icon: 'sun' | 'moon' | 'monitor'; label: string}> = {
@@ -26,7 +27,7 @@ export default function MachineWorkspace() {
     {!w.hosted && <button className="icon-button" type="button" aria-label="Open workspace folder" title="Open workspace folder" disabled={!w.connected || w.saving || w.opening} onClick={() => void w.openWorkspace()}><Icon name="folder" size={16} /></button>}
     <button className="icon-button" type="button" aria-label={`${current.label} theme. Click to change theme.`} title={`${current.label} theme`} onClick={() => setTheme(current.next)}><Icon name={current.icon} size={16} /></button>
   </div>;
-  return <div className="workspace-shell" data-theme={theme}>
+  return <SidebarProvider><div className="workspace-shell" data-theme={theme}>
     <a className="skip-link" href="#workspace">Skip to machine workspace</a>
     <LibraryPanel workspace={w} />
     <main className="workspace-main" id="workspace">
@@ -37,5 +38,5 @@ export default function MachineWorkspace() {
       <PlaybackPanel trace={w.trace} machine={w.machine} message={w.message} playback={playback} expanded={playbackExpanded} onExpandedChange={setPlaybackExpanded} />
     </main>
     <LimitReachedDialog trace={w.trace} />
-  </div>;
+  </div></SidebarProvider>;
 }

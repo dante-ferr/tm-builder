@@ -9,7 +9,7 @@ const paths = {
   group: 'M4 5h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8 12h.01M12 12h.01M16 12h.01',
   settings: 'M4 7h16M4 17h16M8 4v6m8 4v6',
   check: 'm5 12 4 4L19 6', trash: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
-  chevron: 'm6 9 6 6 6-6',
+  chevron: 'm6 9 6 6 6-6', left: 'm15 6-6 6 6 6',
   graph: 'M5 6h.01M19 6h.01M12 18h.01M7 7l4 9m6-9-4 9M7 6h10',
   library: 'M4 4h5v16H4zM12 4h4l4 15-4 1z',
   tape: 'M3 7h18v10H3zM9 7v10m6-10v10',

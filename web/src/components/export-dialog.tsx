@@ -1,11 +1,12 @@
 'use client';
 import {useEffect, useRef, useState} from 'react';
+import {SidebarPage} from './sidebar-page';
 import {api, downloadBlob, errorMessage} from '../lib/api';
 import type {ExportOptions, Machine, MachineSource} from '../lib/types';
 import {Icon} from './icon';
 
 export function ExportDialog({machine, svg}: {machine: Machine | null; svg: SVGSVGElement | null}) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
   const lifetime = useRef<AbortController | null>(null);
   const fileRequest = useRef(0);
   const [source, setSource] = useState('current');
@@ -72,9 +73,8 @@ export function ExportDialog({machine, svg}: {machine: Machine | null; svg: SVGS
       downloadBlob(result.blob, filename); setStatus(`Downloaded ${filename}`);
     } catch (error) {setStatus(errorMessage(error));}
   }
-  return <><button id="export-open" onClick={() => {setStatus(''); dialog.current?.showModal();}}><Icon name="download" size={15} />Export</button>
-    <dialog ref={dialog} className="export-dialog" aria-labelledby="export-title"><form onSubmit={event => {event.preventDefault(); void submit();}}>
-      <div className="export-heading"><div><p className="eyebrow">TAKE YOUR WORK WITH YOU</p><h2 id="export-title">Export</h2></div><button type="button" className="icon-button" onClick={() => dialog.current?.close()} aria-label="Close export menu"><Icon name="close" /></button></div>
+  return <><button id="export-open" aria-expanded={open} onClick={() => {setStatus(''); setOpen(value => !value);}}><Icon name="download" size={15} />Export</button>
+    {open && <SidebarPage title="Export" onClose={() => setOpen(false)}><form className="export-form" onSubmit={event => {event.preventDefault(); void submit();}}>
       <div className="export-actions"><span>State graph</span><button type="button" onClick={() => void downloadSvg()} disabled={!svg || !machine}>Download SVG<Icon name="download" size={15} /></button><button type="button" onClick={() => void downloadModules()} disabled={!machine} title="Overview plus one SVG per module, each with its legend">SVG per module (zip)<Icon name="download" size={15} /></button></div>
       {machine && machine.modules.length > 0 && <div className="export-actions module-export"><label htmlFor="export-module">Single module</label><select id="export-module" value={module} onChange={event => setModule(event.target.value)}><option value="">Overview (how modules connect)</option>{machine.modules.map(m => <option key={m.name} value={m.name}>{m.name} ({m.states} {m.states === 1 ? 'state' : 'states'})</option>)}</select><button type="button" onClick={() => void downloadModule()}>Download SVG<Icon name="download" size={15} /></button></div>}
       <h3>Transition table</h3>
@@ -93,6 +93,6 @@ export function ExportDialog({machine, svg}: {machine: Machine | null; svg: SVGS
         <p className="help">Images contain only the table. Multiple A4 pieces download together as a ZIP.</p>
         <div className="export-actions"><span role="status" aria-live="polite">{status}</span><button className="primary" type="submit" disabled={busy || loadingFile || !(imported ? file : machine)}>{busy ? 'Preparing download…' : 'Export & download'}<Icon name="download" size={15} /></button></div>
       </fieldset>
-    </form></dialog>
+    </form></SidebarPage>}
   </>;
 }

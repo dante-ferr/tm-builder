@@ -1,7 +1,7 @@
 // Keep the diagram in a fixed viewport so navigation also works when it fits.
 export const FOLLOW_ZOOM = 1.25;
 
-export function mountGraphNavigation(graph: HTMLElement, signal: AbortSignal, onFollowStop = () => {}, onViewChange = () => {}) {
+export function mountGraphNavigation(graph: HTMLElement, signal: AbortSignal, onFollowStop = () => {}) {
   let svg: SVGSVGElement | null = null;
   let scale = 1, offsetX = 0, offsetY = 0;
   let followedNode: SVGGraphicsElement | null = null;
@@ -29,7 +29,6 @@ export function mountGraphNavigation(graph: HTMLElement, signal: AbortSignal, on
     svg.style.width = `${width}px`;
     svg.style.height = `${height}px`;
     svg.style.transform = `translate(${offsetX}px, ${offsetY}px) scale(${scale})`;
-    onViewChange();
   }
   function fit() {
     if (!svg) return;
@@ -54,7 +53,7 @@ export function mountGraphNavigation(graph: HTMLElement, signal: AbortSignal, on
   }
   const navigationEvents = {signal};
   graph.addEventListener('wheel', event => {
-    if (!svg || !event.deltaY || (event.target as Element)?.closest?.('[data-graph-editor]')) return;
+    if (!svg || !event.deltaY) return;
     event.preventDefault();
     const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? graph.clientHeight : 1);
     zoom(Math.exp(-Math.max(-1000, Math.min(1000, delta)) / 500), event.clientX, event.clientY);
@@ -90,7 +89,7 @@ export function mountGraphNavigation(graph: HTMLElement, signal: AbortSignal, on
     if (event.button === 1) event.preventDefault();
   }, navigationEvents);
   graph.addEventListener('keydown', event => {
-    if (!svg || event.ctrlKey || event.metaKey || event.altKey || (event.target as Element)?.closest?.('input, select, textarea, [contenteditable], [data-graph-editor]')) return;
+    if (!svg || event.ctrlKey || event.metaKey || event.altKey || (event.target as Element)?.closest?.('input, select, textarea, [contenteditable]')) return;
     const directions: Record<string, [number, number]> = {
       ArrowLeft: [40, 0], a: [40, 0], A: [40, 0],
       ArrowRight: [-40, 0], d: [-40, 0], D: [-40, 0],
@@ -109,20 +108,9 @@ export function mountGraphNavigation(graph: HTMLElement, signal: AbortSignal, on
     fit() { stopFollowing(true); fit(); },
     resize() { if (followedNode) centerFollowedNode(); else updateView(); },
     zoom,
-    project(x: number, y: number) {
-      return {x: offsetX + (x - (svg?.viewBox.baseVal.x || 0)) * scale,
-        y: offsetY + (y - (svg?.viewBox.baseVal.y || 0)) * scale};
-    },
     // The diagram point in the middle of the viewport.
     centre() {
       return {x: (graph.clientWidth / 2 - offsetX) / scale, y: (graph.clientHeight / 2 - offsetY) / scale};
-    },
-    reveal(x: number, y: number, {offsetY: editorOffsetY = 0} = {}) {
-      if (!svg) return;
-      stopFollowing(true);
-      offsetX = graph.clientWidth / 2 - (x - svg.viewBox.baseVal.x) * scale;
-      offsetY = graph.clientHeight / 2 - editorOffsetY - (y - svg.viewBox.baseVal.y) * scale;
-      updateView();
     },
     startFollowing(node: SVGGraphicsElement | null) {
       if (!svg || !node) return;

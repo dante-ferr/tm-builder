@@ -5,14 +5,15 @@ import type {PlaybackController} from '../hooks/use-playback';
 import type {Machine, MachineDefinition, Rule} from '../lib/types';
 import {assignGroup, renameInGroups, writeGroup} from '../lib/groups';
 import {downloadBlob, errorMessage} from '../lib/api';
-import {StateGraph, type GraphAnchor} from './state-graph';
+import {StateGraph, type GraphItem} from './state-graph';
+import {SidebarPage} from './sidebar-page';
 import {Icon} from './icon';
 import {SymbolList} from './symbol-list';
 import {alphabetIssue} from '../lib/alphabet';
 
-type Edit = {kind: 'state'; original?: string; name: string; start: boolean; role: string; groupChoice: string; newGroup: string; point?: {x: number; y: number}}
+type Edit = {kind: 'state'; original?: string; name: string; start: boolean; role: string; groupChoice: string; newGroup: string}
   | {kind: 'rule'; index?: number; rule: Rule}
-  | {kind: 'group'; original?: string; name: string; members: string[]; point?: {x: number; y: number}}
+  | {kind: 'group'; original?: string; name: string; members: string[]}
   | {kind: 'settings'; name: string; model: MachineDefinition['model']; tapes: number; blank: string; input: string[]; alphabet: string[]};
 
 export function MachineEditor({workspace: w, playback, onBeginEdit, actions}: {workspace: WorkspaceController; playback: PlaybackController; onBeginEdit?: () => void; actions?: ReactNode}) {
@@ -131,9 +132,9 @@ export function MachineEditor({workspace: w, playback, onBeginEdit, actions}: {w
   }
   const stale = Boolean(base && base.revision !== machine?.revision);
   const locked = w.saving || stale || !w.connected;
-  const anchor: GraphAnchor = edit?.kind === 'state' ? {state: edit.original, point: edit.point}
+  const editing: GraphItem | null = edit?.kind === 'state' ? edit.original ? {state: edit.original} : null
     : edit?.kind === 'rule' ? {from: edit.rule.from, to: edit.rule.to}
-    : edit?.kind === 'group' ? {group: edit.original ?? ''} : {};
+    : edit?.kind === 'group' && edit.original ? {group: edit.original} : null;
   const related = edit?.kind === 'rule' && base ? base.definition.transitions.map((r, index) => ({r, index}))
     .filter(({r}) => r.from === edit.rule.from && r.to === edit.rule.to) : [];
   const rulePosition = related.findIndex(r => edit?.kind === 'rule' && r.index === edit.index);
@@ -147,7 +148,7 @@ export function MachineEditor({workspace: w, playback, onBeginEdit, actions}: {w
   </div>;
   const feedback = <>{stale && <p className="inline-error" role="alert">Machine changed. Close and select it again.</p>}{error && <p className="inline-error" role="alert">{error}</p>}</>;
   const shownMembers = edit?.kind === 'group' && base ? base.definition.states.filter(state => state.toLowerCase().includes(memberQuery.trim().toLowerCase())) : [];
-  const content = edit && base && <form className={`inline-machine-form ${edit.kind}-form`} aria-label={edit.kind === 'state' ? 'Edit state on graph' : edit.kind === 'rule' ? 'Edit transition on graph' : edit.kind === 'group' ? 'Edit group on graph' : 'Machine settings'} onKeyDown={event => {if (event.key === 'Enter' && (event.target as HTMLElement).tagName !== 'BUTTON') {event.preventDefault(); event.currentTarget.requestSubmit();}}} onSubmit={event => {event.preventDefault(); submit();}}>
+  const content = edit && base && <form className={`inline-machine-form ${edit.kind}-form`} aria-label={edit.kind === 'state' ? 'Edit state' : edit.kind === 'rule' ? 'Edit transition' : edit.kind === 'group' ? 'Edit group' : 'Machine settings'} onKeyDown={event => {if (event.key === 'Enter' && (event.target as HTMLElement).tagName !== 'BUTTON') {event.preventDefault(); event.currentTarget.requestSubmit();}}} onSubmit={event => {event.preventDefault(); submit();}}>
     <fieldset disabled={locked}>
       {edit.kind === 'state' && <>
         <label className="inline-state-name"><span className="sr-only">State name</span><input required autoFocus placeholder="State name" value={edit.name} onChange={e => setEdit({...edit, name: e.target.value})} /></label>
@@ -194,14 +195,15 @@ export function MachineEditor({workspace: w, playback, onBeginEdit, actions}: {w
     <button className={`icon-button ${w.hosted ? 'save-yaml' : ''}`} disabled={!machine} aria-label={w.hosted ? 'Save YAML' : 'Download YAML'} title={w.hosted ? 'Save YAML' : 'Download YAML'} onClick={() => downloadBlob(new Blob([machine!.source], {type: 'text/yaml'}), machine!.path.split(/[/\\]/).pop() || 'machine.yaml')}><Icon name="code" size={17} />{w.hosted && <span>Save YAML</span>}</button>
   </div>;
   const help = w.saving ? (w.hosted ? 'Applying edit…' : 'Saving YAML…') : !w.connected ? (w.hosted ? 'Reconnecting…' : 'Reconnecting to workspace…') : w.machineError && !machine ? 'Fix this machine, or choose another one.' : disabled ? machine?.mode === 'Unsaved VS Code buffer' ? 'Save your VS Code buffer to edit here.' : 'Choose a machine to begin.'
-    : edit ? 'Edit here · Enter saves · Esc cancels' : tool === 'state' ? 'Click empty canvas to add a state.' : tool === 'transition' ? source ? `From ${source} → select destination. Esc cancels.` : 'Select source → destination. Same state twice creates a loop.'
+    : edit ? 'Edit in the sidebar · Enter saves · Esc cancels' : tool === 'state' ? 'Click empty canvas to add a state.' : tool === 'transition' ? source ? `From ${source} → select destination. Esc cancels.` : 'Select source → destination. Same state twice creates a loop.'
     : 'Click a state, connection, or group · Scroll to zoom · Middle drag to pan';
-  return <StateGraph machine={machine} playback={playback} machineIssue={w.machineError} tools={tools} actions={actions} help={<>{!edit && error ? <span role="alert">{error}</span> : help}{machine?.mode === 'Imported file' && (w.hosted ? ' · Save YAML downloads this machine.' : ' · Imported: download YAML to keep edits.')}</>}
-    settings={edit?.kind === 'settings' ? <div className="graph-settings">{content}</div> : null}
-    inlineEditor={edit && edit.kind !== 'settings' ? {key: `${base?.revision}:${edit.kind}:${edit.kind === 'state' ? edit.original || 'new' : edit.kind === 'group' ? edit.original || 'new' : edit.index ?? 'new'}`, anchor, content,
-      height: edit.kind === 'state' ? (edit.groupChoice === '__new__' ? 318 : 270) : edit.kind === 'group' ? 400 : Math.min(330, 155 + edit.rule.tapes.length * 36)} : null}
-    addingState={tool === 'state' && !edit} onCanvas={point => {if (!disabled) {let index = 0; while (machine!.states.includes(`q${index}`)) index++; open({...stateForm(), name: `q${index}`, point});}}}
+  const title = !edit ? '' : edit.kind === 'settings' ? 'Machine settings' : edit.kind === 'rule' ? (edit.index === undefined ? 'New transition' : 'Transition')
+    : `${edit.original ? '' : 'New '}${edit.kind}`.replace(/^./, letter => letter.toUpperCase());
+  return <>{content && <SidebarPage title={title} onClose={() => {if (!w.saving) close();}}>{content}</SidebarPage>}
+  <StateGraph machine={machine} playback={playback} machineIssue={w.machineError} tools={tools} actions={actions} help={<>{!edit && error ? <span role="alert">{error}</span> : help}{machine?.mode === 'Imported file' && (w.hosted ? ' · Save YAML downloads this machine.' : ' · Imported: download YAML to keep edits.')}</>}
+    editing={editing}
+    addingState={tool === 'state' && !edit} onCanvas={() => {if (!disabled) {let index = 0; while (machine!.states.includes(`q${index}`)) index++; open({...stateForm(), name: `q${index}`});}}}
     onState={disabled ? undefined : pickState} onEdge={disabled || tool !== 'inspect' ? undefined : pickEdge}
     onGroup={disabled || tool !== 'inspect' ? undefined : openGroup}
-    selectedState={source || (edit?.kind === 'state' ? edit.original : null)} selectedGroup={edit?.kind === 'group' ? edit.original : null} />;
+    selectedState={source || (edit?.kind === 'state' ? edit.original : null)} selectedGroup={edit?.kind === 'group' ? edit.original : null} /></>;
 }

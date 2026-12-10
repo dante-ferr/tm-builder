@@ -1,13 +1,13 @@
 'use client';
-import {useEffect, useLayoutEffect, useRef, useState, type ReactNode} from 'react';
+import {useEffect, useRef, useState, type ReactNode} from 'react';
 import {mountGraphNavigation} from '../graph-navigation';
 import {api, errorMessage} from '../lib/api';
-import {boundsInSvg, centerInSvg} from '../lib/graph-geometry';
 import {animateGraph, cameraShift, diagramCentre, editedParts, editedPoint, keyGraph, type Transition} from '../lib/graph-transition';
 import type {Machine} from '../lib/types';
 import type {PlaybackController} from '../hooks/use-playback';
 import {Icon} from './icon';
 import {ExportDialog} from './export-dialog';
+import {SidebarPage} from './sidebar-page';
 
 type Navigation = ReturnType<typeof mountGraphNavigation>;
 // Starting Graphviz takes a while, so every render shares one instance.
@@ -17,32 +17,23 @@ function loadGraphviz() {
     .catch(error => {graphviz = null; throw error;});
 }
 
-export interface GraphAnchor {state?: string; from?: string; to?: string; group?: string; point?: {x: number; y: number}}
-export interface GraphEditor {key: string; anchor: GraphAnchor; content: ReactNode; height: number}
-export function StateGraph({machine, playback: p, onState, onEdge, onGroup, selectedState, selectedGroup, tools, actions, help, machineIssue, inlineEditor, settings, addingState, onCanvas}: {
+export interface GraphItem {state?: string; from?: string; to?: string; group?: string}
+export function StateGraph({machine, playback: p, onState, onEdge, onGroup, selectedState, selectedGroup, tools, actions, help, machineIssue, editing, addingState, onCanvas}: {
   machine: Machine | null; playback: PlaybackController;
   onState?: (state: string) => void; onEdge?: (from: string, to: string) => void; onGroup?: (group: string) => void;
   selectedState?: string | null; selectedGroup?: string | null;
-  tools?: ReactNode; actions?: ReactNode; help?: ReactNode; inlineEditor?: GraphEditor | null; settings?: ReactNode;
+  tools?: ReactNode; actions?: ReactNode; help?: ReactNode; editing?: GraphItem | null;
   machineIssue?: string;
-  addingState?: boolean; onCanvas?: (point: {x: number; y: number}) => void;
+  addingState?: boolean; onCanvas?: () => void;
 }) {
   const graph = useRef<HTMLDivElement>(null);
   const navigation = useRef<Navigation | null>(null);
-  const activeEditor = useRef<{key: string; x: number; y: number; height: number; halfHeight: number} | null>(null);
-  const editorOffsets = useRef(new Map<string, {x: number; y: number}>());
-  const editorHandle = useRef<HTMLButtonElement>(null);
-  const editorLayer = useRef<HTMLDivElement>(null);
-  const editorDrag = useRef<{pointerId: number; x: number; y: number; offset: {x: number; y: number}} | null>(null);
-  const [draggingEditor, setDraggingEditor] = useState(false);
   // What is on screen. It stays until the next diagram is ready, so it can move into place.
   const [drawn, setDrawn] = useState<{svg: SVGSVGElement; machine: Machine; dot: string; collapsed: string[]; legend: Machine['legend']} | null>(null);
   const drawnRef = useRef(drawn);
   const svg = drawn?.svg || null;
   const graphMachine = drawn?.machine || null;
   const transition = useRef<Transition | null>(null);
-  const revealedEditor = useRef<string | null>(null);
-  const [editorPosition, setEditorPosition] = useState<{x: number; y: number} | null>(null);
   const [renderError, setRenderError] = useState('');
   const [rendering, setRendering] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
@@ -61,42 +52,12 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
   }, [machine, collapsed, viewKey]);
   const stopFollow = useRef(() => p.setFollow(false));
   stopFollow.current = () => p.setFollow(false);
-  function positionEditor() {
-    const anchor = activeEditor.current, nav = navigation.current;
-    if (!anchor || !nav) return;
-    const position = nav.project(anchor.x, anchor.y);
-    const offset = editorOffsets.current.get(anchor.key) || {x: 0, y: 0};
-    const halfHeight = Math.abs(nav.project(anchor.x, anchor.y + anchor.halfHeight).y - position.y);
-    const next = {x: position.x + offset.x, y: position.y - anchor.height / 2 - halfHeight - 12 + offset.y};
-    setEditorPosition(current => current?.x === next.x && current?.y === next.y ? current : next);
-  }
-  function moveEditor(x: number, y: number) {
-    const anchor = activeEditor.current;
-    if (!anchor) return;
-    const offset = editorOffsets.current.get(anchor.key) || {x: 0, y: 0};
-    editorOffsets.current.set(anchor.key, {x: offset.x + x, y: offset.y + y});
-    positionEditor();
-  }
-  function stopEditorDrag(target: HTMLButtonElement | null = editorHandle.current) {
-    const pointerId = editorDrag.current?.pointerId;
-    editorDrag.current = null; setDraggingEditor(false);
-    if (pointerId !== undefined && target?.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
-  }
   useEffect(() => {
     const target = graph.current!;
     const lifetime = new AbortController();
-    const nav = mountGraphNavigation(target, lifetime.signal, () => stopFollow.current(), positionEditor);
+    const nav = mountGraphNavigation(target, lifetime.signal, () => stopFollow.current());
     navigation.current = nav;
     const observer = new ResizeObserver(() => nav.resize()); observer.observe(target);
-    const finishDrag = () => stopEditorDrag();
-    window.addEventListener('pointermove', event => {
-      const drag = editorDrag.current, anchor = activeEditor.current;
-      if (!drag || !anchor || drag.pointerId !== event.pointerId) return;
-      editorOffsets.current.set(anchor.key, {x: drag.offset.x + event.clientX - drag.x, y: drag.offset.y + event.clientY - drag.y});
-      positionEditor();
-    }, {signal: lifetime.signal});
-    for (const event of ['pointerup', 'pointercancel', 'mouseup', 'blur'])
-      window.addEventListener(event, finishDrag, {signal: lifetime.signal});
     return () => {observer.disconnect(); nav.stopPan(); nav.stopFollowing(); lifetime.abort(); navigation.current = null;};
   }, []);
   useEffect(() => {
@@ -196,85 +157,25 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
     return () => controller.abort();
   }, [svg, graphMachine]);
   useEffect(() => {
-    setEditorPosition(null);
-    if (!inlineEditor) revealedEditor.current = null;
-    if (!svg || !graphMachine || !inlineEditor) return;
-    const {anchor, height} = inlineEditor;
-    const state = anchor.state ? svg.querySelector<SVGGraphicsElement>(`#state_${graphMachine.states.indexOf(anchor.state)}`) : null;
-    const edge = anchor.from ? svg.querySelector<SVGGraphicsElement>(`#edge_${graphMachine.states.indexOf(anchor.from)}_${graphMachine.states.indexOf(anchor.to!)}`) : null;
-    const groupIndex = anchor.group ? Object.keys(graphMachine.definition.groups).indexOf(anchor.group) : -1;
-    const cluster = groupIndex >= 0 ? svg.querySelector<SVGGraphicsElement>(`#group_${groupIndex}`) : null;
-    const clusterLabel = cluster?.querySelector<SVGGraphicsElement>(':scope > text') || null;
-    const target = state || edge || cluster;
-    const place = () => {
-      let point = anchor.point;
-      if (target) {
-        const text = edge?.querySelector<SVGGraphicsElement>('text') || clusterLabel;
-        point = centerInSvg(svg, text || target);
-      } else if (anchor.from && anchor.to) {
-        const a = svg.querySelector<SVGGraphicsElement>(`#state_${graphMachine.states.indexOf(anchor.from)}`);
-        const b = svg.querySelector<SVGGraphicsElement>(`#state_${graphMachine.states.indexOf(anchor.to)}`);
-        if (a && b) {const first = centerInSvg(svg, a), second = centerInSvg(svg, b); point = {x: (first.x + second.x) / 2, y: (first.y + second.y) / 2};}
-      }
-      point ||= {x: svg.viewBox.baseVal.width / 2, y: svg.viewBox.baseVal.height / 2};
-      // Keep the item visible below its editor; camera movement never changes zoom.
-      const item = state || edge?.querySelector<SVGGraphicsElement>('text') || clusterLabel;
-      const halfHeight = item ? boundsInSvg(svg, item).height / 2 : 0;
-      target?.classList.add(state ? 'editing-node' : edge ? 'editing-edge' : 'editing-cluster');
-      activeEditor.current = {...point, height, halfHeight, key: inlineEditor.key};
-      // Redrawing the machine moves the camera only if the editor's item left the view.
-      const seen = navigation.current?.project(point.x, point.y), canvas = graph.current!;
-      const inView = seen && seen.x > 0 && seen.y > 0 && seen.x < canvas.clientWidth && seen.y < canvas.clientHeight;
-      if (revealedEditor.current === inlineEditor.key && inView) positionEditor();
-      else navigation.current?.reveal(point.x, point.y, {offsetY: -height / 2 - 6});
-      revealedEditor.current = inlineEditor.key;
-    };
-    if (transition.current) transition.current.atEnd(place); else place();
-    return () => {activeEditor.current = null; editorDrag.current = null; setDraggingEditor(false); target?.classList.remove('editing-node', 'editing-edge', 'editing-cluster');};
-  }, [svg, graphMachine, inlineEditor?.key]);
-  useLayoutEffect(() => {
-    const layer = editorLayer.current, anchor = activeEditor.current;
-    if (!layer || !anchor) return;
-    const height = layer.offsetHeight;
-    if (!height || Math.abs(anchor.height - height) < 1) return;
-    anchor.height = height;
-    positionEditor();
-  }, [editorPosition, inlineEditor?.key, inlineEditor?.height]);
+    if (!svg || !graphMachine || !editing) return;
+    const index = (name?: string) => graphMachine.states.indexOf(name!);
+    const [selector, mark] = editing.state ? [`#state_${index(editing.state)}`, 'editing-node']
+      : editing.from ? [`#edge_${index(editing.from)}_${index(editing.to)}`, 'editing-edge']
+      : [`#group_${Object.keys(graphMachine.definition.groups).indexOf(editing.group!)}`, 'editing-cluster'];
+    const target = svg.querySelector(selector);
+    target?.classList.add(mark);
+    return () => {target?.classList.remove(mark);};
+  }, [svg, graphMachine, editing?.state, editing?.from, editing?.to, editing?.group]);
   return <section className="graph-panel panel" id="graph-panel" aria-label="State graph">
     <div className="panel-heading"><div className="panel-title"><Icon name="graph" size={17} /><h2>State graph</h2><span className="subtle">{machine ? `${machine.states.length} states${Object.keys(machine.definition.groups).length ? ` · ${Object.keys(machine.definition.groups).length} ${Object.keys(machine.definition.groups).length === 1 ? 'group' : 'groups'}` : ''} · ${machine.tapes} ${machine.tapes === 1 ? 'tape' : 'tapes'}` : 'Visualization'}</span></div><div className="graph-actions">{tools}<div className="graph-view-tools" role="toolbar" aria-label="Graph view tools"><button className="icon-button" onClick={() => navigation.current?.zoom(.8)} disabled={!svg} aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.zoom(1.25)} disabled={!svg} aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.fit()} disabled={!svg} aria-label="Fit view" title="Fit view"><Icon name="fit" size={16} /></button></div>{machine && machine.modules.length > 1 && <><button type="button" className="text-button" aria-pressed={collapsed.length === machine.modules.length} title="Show every module as one node" onClick={() => setCollapsed(machine.modules.map(m => m.name))}>Overview</button><button type="button" className="text-button" aria-pressed={!collapsed.length} title="Show every state" onClick={() => setCollapsed([])}>All states</button></>}{drawn?.legend.numbered && <button type="button" className="icon-button legend-toggle" aria-pressed={legendOpen} aria-label="Connection legend" title="Connection legend" onClick={() => setLegendOpen(open => !open)}><Icon name="library" size={16} /></button>}<ExportDialog machine={machine} svg={svg} /></div>{actions}</div>
-    {settings}
     <div className="graph-stage"><div id="graph" ref={graph} className={`graph-canvas ${addingState ? 'adding-state' : ''}`} onClick={event => {
-      if (!addingState || !svg || (event.target as Element).closest('.node, .edge, .cluster, [data-graph-editor]')) return;
-      const point = svg.createSVGPoint(); point.x = event.clientX; point.y = event.clientY;
-      const local = point.matrixTransform(svg.getScreenCTM()!.inverse()); onCanvas?.({x: local.x, y: local.y});
+      if (!addingState || !svg || (event.target as Element).closest('.node, .edge, .cluster')) return;
+      onCanvas?.();
     }} onKeyDown={event => {
       if (!addingState || !svg || event.key !== 'Enter' || event.target !== event.currentTarget) return;
-      event.preventDefault();
-      const bounds = event.currentTarget.getBoundingClientRect(), point = svg.createSVGPoint();
-      point.x = bounds.left + bounds.width / 2; point.y = bounds.top + bounds.height / 2;
-      const local = point.matrixTransform(svg.getScreenCTM()!.inverse()); onCanvas?.({x: local.x, y: local.y});
+      event.preventDefault(); onCanvas?.();
     }} tabIndex={0} aria-label="Rendered machine diagram" aria-describedby="graph-help" />
-      {svg && inlineEditor && editorPosition && <div ref={editorLayer} data-inline-editor="true" data-graph-editor="true" className={`graph-editor-layer ${draggingEditor ? 'dragging-editor' : ''}`} style={{left: editorPosition.x, top: editorPosition.y}}
-        onKeyDown={event => {if (event.key !== 'Escape' && !event.ctrlKey && !event.metaKey) event.stopPropagation();}} onClick={event => event.stopPropagation()}>
-        <button ref={editorHandle} type="button" className="graph-editor-handle" aria-label="Move graph editor" title="Drag to move · Arrow keys move when focused"
-          onPointerDown={event => {
-            if (event.button !== 0 || !activeEditor.current) return;
-            event.preventDefault(); event.stopPropagation();
-            event.currentTarget.focus({preventScroll: true});
-            const offset = editorOffsets.current.get(activeEditor.current.key) || {x: 0, y: 0};
-            editorDrag.current = {pointerId: event.pointerId, x: event.clientX, y: event.clientY, offset};
-            event.currentTarget.setPointerCapture(event.pointerId); setDraggingEditor(true);
-          }} onLostPointerCapture={event => stopEditorDrag(event.currentTarget)}
-          onKeyDown={event => {
-            const distance = event.shiftKey ? 40 : 10;
-            const directions: Record<string, [number, number]> = {ArrowLeft: [-distance, 0], ArrowRight: [distance, 0], ArrowUp: [0, -distance], ArrowDown: [0, distance]};
-            const direction = directions[event.key];
-            if (direction) {event.preventDefault(); event.stopPropagation(); moveEditor(...direction);}
-          }}><Icon name="grip" size={14} /><span>{inlineEditor.anchor.state ? 'State' : inlineEditor.anchor.from ? 'Transition' : inlineEditor.anchor.group !== undefined ? (inlineEditor.anchor.group ? 'Group' : 'New group') : 'New state'}</span></button>
-        <div className="graph-inline-editor">{inlineEditor.content}</div>
-      </div>}
-      {svg && drawn?.legend.numbered && legendOpen && <aside className="graph-connections" aria-label="Connection legend" data-graph-editor="true" onWheel={event => event.stopPropagation()}>
-        <h3>Connections</h3>
+      {svg && drawn?.legend.numbered && legendOpen && <SidebarPage title="Connections" onClose={() => setLegendOpen(false)}><div className="graph-connections">
         <ol>{drawn.legend.entries.map(entry => {
           const id = `#${entry.id}`;
           return <li key={entry.number}><button type="button"
@@ -282,16 +183,12 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
             onMouseLeave={() => svg.querySelector(id)?.classList.remove('legend-hover')}
             onFocus={() => svg.querySelector(id)?.classList.add('legend-hover')}
             onBlur={() => svg.querySelector(id)?.classList.remove('legend-hover')}
-            onClick={() => {
-              const edge = svg.querySelector<SVGGraphicsElement>(id);
-              if (edge) {const point = centerInSvg(svg, edge.querySelector<SVGGraphicsElement>('text') || edge); navigation.current?.reveal(point.x, point.y);}
-              if (entry.id.startsWith('edge_')) onEdge?.(entry.from, entry.to);
-            }}>
+            onClick={() => {if (entry.id.startsWith('edge_')) onEdge?.(entry.from, entry.to);}}>
             <b>{entry.number}</b><span>{entry.from} → {entry.to}</span>
             {entry.rules.map((rule, index) => <code key={index}>{rule}</code>)}
           </button></li>;
         })}</ol>
-      </aside>}
+      </div></SidebarPage>}
       {!svg && <div className="graph-empty">{!machine && machineIssue ? <><h3>This machine cannot be shown</h3><p className="machine-issue" role="alert"><span className="issue-label">Machine</span>{machineIssue}</p></> : <><span className="empty-graph"><i>q₀</i><span>→</span><i>q₁</i><span>→</span><i>q₂</i></span><h3>{renderError ? 'Unable to render diagram' : rendering ? 'Drawing your machine…' : 'Everything starts with a state.'}</h3><p>{renderError || (rendering ? 'Arranging states and transitions.' : 'Choose a machine from your library or import a YAML file to explore its transitions.')}</p>{!machine && <span className="empty-hint"><Icon name="library" size={14} />Your machine library is on the left</span>}</>}</div>}
 
     </div>

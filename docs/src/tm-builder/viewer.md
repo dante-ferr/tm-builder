@@ -12,7 +12,7 @@ The hosted app lists bundled examples, keeps edits in memory, and offers
 The icon tools in the state-graph header select and edit a state, connection,
 or group. Click empty canvas to add a state. Add a group and choose its states,
 or create a transition by selecting its source and destination. Edit state
-properties and per-tape read, write, and move fields in place. Enter or the
+properties and per-tape read, write, and move fields in the sidebar. Enter or the
 checkmark writes the YAML. The settings icon edits the model, alphabets, blank,
 and tape count.
 

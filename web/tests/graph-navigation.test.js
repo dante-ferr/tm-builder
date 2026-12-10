@@ -184,7 +184,7 @@ test('playback stop and diagram replacement discard the followed state', t => {
 });
 
 
-test('typing and arrow keys inside an inline graph editor do not move the camera', t => {
+test('typing and arrow keys inside a text field do not move the camera', t => {
   const {graph, view} = fixture(t);
   const input = new EventTarget();
   input.closest = selector => selector.includes('input') ? input : null;
@@ -195,27 +195,6 @@ test('typing and arrow keys inside an inline graph editor do not move the camera
   graph.dispatchEvent(event);
   assert.deepEqual(view(), before);
   assert.equal(event.defaultPrevented, false);
-});
-
-test('selecting a graph item pans without changing the current zoom', t => {
-  const {navigation, view} = fixture(t);
-  navigation.zoom(.63);
-  const scale = view().scale;
-  navigation.reveal(120, 60);
-  assert.deepEqual(view(), {x: 400 - 120 * scale, y: 200 - 60 * scale, scale});
-});
-
-test('editor spacing stays in website pixels at every graph zoom', t => {
-  const {navigation, view} = fixture(t);
-  for (const factor of [.1, 20, .5]) {
-    navigation.zoom(factor);
-    const scale = view().scale;
-    navigation.reveal(120, 60, {offsetY: -127});
-    const anchor = navigation.project(120, 60);
-    assert.equal(view().scale, scale);
-    assert.equal(anchor.x, 400);
-    assert.equal(anchor.y - 127, 200);
-  }
 });
 
 test('viewport resizing preserves manual zoom and pan', t => {

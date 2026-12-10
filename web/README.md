@@ -37,8 +37,9 @@ configurations, applied rules, and a final execution status and stop reason.
 Press **Load Trace** to execute the current machine and starting tapes. Changing
 the machine, input, or step limit clears the old trace without starting a run.
 The button shows a loading wheel while the trace is computed and indexed. Runs
-that reach a limit show a dismissible overlay with a browser-persisted **Do not
-show again** option; completed computations do not show the overlay.
+that reach a limit show a dismissible notice in the sidebar with a
+browser-persisted **Do not show again** option; completed computations do not
+show the notice.
 Runs above 10,000 requested steps use initial sparse tapes and a sequence of rule
 indices instead of a full snapshot per step. The simulation worker fetches this
 recording and builds head positions and per-cell write histories. Visible tape
@@ -80,20 +81,21 @@ Unchanged top-level YAML fields retain their source text; changed fields are
 serialized again. Comments inside changed fields are not retained. Grouped transitions remain
 grouped. Optional `groups` lists the states enclosed by each cluster.
 
-Icon tools live in the state graph header. Select and edit opens state properties
-at the node, read/write/move fields directly on the connection, or the group
-name and member list on a cluster. A state's group can also be chosen in its
+Icon tools live in the state graph header. Select and edit opens state
+properties, a connection's read/write/move fields, or a cluster's group name and
+member list in the sidebar. A state's group can also be chosen in its
 property editor. The group tool adds a cluster and asks which states it encloses.
 Transition tool selects a source, then a destination (including self-loops). Add
 state selects a location on empty canvas. Enter or the checkmark saves; Escape
 cancels. Deleting a group leaves its states on the graph. Multiple
-rules on one connection are navigated with previous/next arrows in the inline
+rules on one connection are navigated with previous/next arrows in the
 editor. There is no separate state or transition list; YAML remains the list view.
 
-Inline editors are HTML anchored to graph coordinates. They move with the graph
-but keep their size in website pixels, independently of graph zoom. Selection
-centers the editor without changing zoom. Camera keyboard shortcuts
-ignore focused form controls. Machine settings expands inside the graph panel.
+There are no overlays: editors, machine settings, starting tapes, export, the
+connection legend, and the limit notice open as a second page of the sidebar.
+Its back button or Escape returns to the library, and opening another page
+replaces the current one. Opening a page never moves the camera. Camera keyboard
+shortcuts ignore focused form controls.
 State renames update references, including group membership. State deletion removes
 connected rules and the state from its group, and requires choosing another start
 state first. Settings supports model, name,
@@ -140,14 +142,9 @@ numeric-looking or YAML-significant symbols with the necessary quoting.
 
 
 The camera fits when selecting a different machine or pressing Fit view. Edits,
-undo/redo, window resizing, settings panels, and playback bar
+undo/redo, window resizing, sidebar pages, and playback bar
 changes preserve manual zoom and pan. Active playback following still starts at
 85% zoom; subsequent manual zoom is preserved while following.
 
 
-Selected states and connections remain visible and highlighted while editing.
-Editors anchor above the selected item using SVG-to-screen coordinate conversion.
-Drag the editor's header to reposition it, or focus the header and use arrow keys
-(Shift moves farther). The offset is remembered for that editor while working;
-it does not alter the machine YAML or move the camera. Editor size and drag
-spacing stay in website pixels as graph zoom changes.
+The edited state, connection, or group stays highlighted on the graph.
