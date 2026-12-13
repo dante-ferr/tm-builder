@@ -52,16 +52,6 @@ def _connections(definition: MachineDefinition, labels: str = "auto"):
     return grouped, lines, labels == "numbers"
 
 
-def edge_legend(definition: MachineDefinition) -> dict:
-    """Numbered connections shown by the diagram; empty entries when labels are written out."""
-    grouped, lines, numbers = _connections(definition)
-    states = definition.states
-    entries = [{"number": n, "from": source, "to": target, "rules": lines[source, target],
-                "id": f"edge_{states.index(source)}_{states.index(target)}"}
-               for n, (source, target) in enumerate(grouped, 1)] if numbers else []
-    return {"numbered": numbers, "entries": entries}
-
-
 # ------------------------------------------------------------------------ module views
 
 
@@ -131,50 +121,6 @@ def module_names(definition: MachineDefinition) -> list[dict]:
             for i, m in enumerate(effective_modules(definition))]
 
 
-def _legend_table(entries, width: float):
-    """HTML table with the numbered connections, in independent columns about as wide as the diagram."""
-    font = 10
-    sizes = []
-    for n, source, target, rules in entries:
-        head = f"{n}  {source} → {target}"
-        w = max([text_width(head, font + 1) + 6] + [text_width(r, font) + 14 for r in rules]) + 22
-        sizes.append((w, 13.0 * (1 + len(rules)) + 9))
-    total_h = sum(h for _, h in sizes)
-
-    def split(count):
-        target, columns, current, acc = total_h / count, [], [], 0.0
-        for k, (_, h) in enumerate(sizes):
-            if current and acc + h / 2 > target and len(columns) < count - 1:
-                columns.append(current)
-                current, acc = [], 0.0
-            current.append(k)
-            acc += h
-        return columns + [current]
-
-    best = split(1)
-    for count in range(1, len(entries) + 1):
-        columns = split(count)
-        if sum(max(sizes[k][0] for k in col) for col in columns) > width and count > 1:
-            break
-        best = columns
-    outer = ['<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0"><TR>']
-    total_w = height = 0.0
-    for col in best:
-        col_w = max(sizes[k][0] for k in col)
-        total_w += col_w
-        height = max(height, sum(sizes[k][1] for k in col))
-        outer.append('<TD VALIGN="TOP"><TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0">')
-        for k in col:
-            n, source, target, rules = entries[k]
-            body = f"<B>{n}</B>  {html_escape(source)} → {html_escape(target)}"
-            body += "".join(f'<BR ALIGN="LEFT"/>{html_escape(rule)}' for rule in rules)
-            outer.append(f'<TR><TD ALIGN="LEFT" VALIGN="TOP" BALIGN="LEFT" WIDTH="{col_w:.0f}" HEIGHT="{sizes[k][1]:.0f}" '
-                         f'FIXEDSIZE="TRUE"><FONT POINT-SIZE="{font}">{body}</FONT></TD></TR>')
-        outer.append("</TABLE></TD>")
-    outer.append("</TR></TABLE>")
-    return "".join(outer), total_w, height
-
-
 def _wrap(text: str, limit: float = 150.0) -> list[str]:
     lines, current = [], ""
     for word in text.split():
@@ -192,10 +138,6 @@ def _link_text(view: View, definition: MachineDefinition, lines, pair, pairs_in)
         return lines[pairs_in[0]]
     shown = [f"{a} → {b}" for a, b in pairs_in[:10]]
     return shown + ([f"+{len(pairs_in) - 10} more"] if len(pairs_in) > 10 else [])
-
-
-def _link_name(key: str) -> str:
-    return key[7:] if key.startswith("module:") else key
 
 
 # Recent routings and layouts. Placing a large machine takes seconds, and most requests repeat one:
@@ -226,7 +168,7 @@ def _plan(spec: Spec) -> tuple:
 def _layout(spec: Spec, least: dict[str, Shape] | None = None) -> Layout:
     key = (build_layout, _spec_key(spec), tuple(sorted((least or {}).items())))
     layout = _remember(_LAYOUTS, key, lambda: build_layout(spec, least, _plan(spec)), 8)
-    return replace(layout)  # a legend widens the returned copy only
+    return replace(layout)
 
 
 def _natural(spec: Spec) -> dict[str, Shape]:
@@ -291,37 +233,17 @@ def _prepare(definition: MachineDefinition, labels: str, view: View):
     return spec, numbers, pairs, texts, tag_html, captions, module_size
 
 
-def machine_diagram(definition: MachineDefinition, labels: str = "auto", legend: bool = False,
+def machine_diagram(definition: MachineDefinition, labels: str = "auto",
                     collapsed: Iterable[str] = (), focus: str | None = None) -> Digraph:
     """Build the DOT graph. ``labels`` is ``"numbers"``, ``"text"`` or ``"auto"``.
 
-    ``legend`` appends a table explaining the numbered connections (for exported files).
     ``collapsed`` names modules drawn as one node; ``focus`` shows a single module with its neighbours.
     """
     view = build_view(definition, collapsed, focus)
     spec, numbers, pairs, texts, tag_html, captions, module_size = _prepare(definition, labels, view)
     names = [m.name for _, m in view.expanded]
     layout = _layout(spec, _module_shapes(definition, labels, names) if names else None)
-    entries = []
-    if numbers:
-        entries = [(n, _link_name(a), _link_name(b), texts[a, b]) for n, (a, b) in enumerate(pairs, 1)]
-    return _emit(definition, view, layout, pairs, tag_html, captions, module_size, entries if legend else [])
-
-
-def view_legend(definition: MachineDefinition, collapsed: Iterable[str] = (), focus: str | None = None) -> dict:
-    """Legend entries matching ``machine_diagram`` for the same view."""
-    grouped, lines, numbers = _connections(definition)
-    view = build_view(definition, collapsed, focus)
-    if not (numbers or view.numbered_forced):
-        return {"numbered": False, "entries": []}
-    ids = {s: i for i, s in enumerate(definition.states)}
-    entries = []
-    for n, (pair, pairs_in) in enumerate(view.links.items(), 1):
-        plain = not (pair[0].startswith("module:") or pair[1].startswith("module:"))
-        entries.append({"number": n, "from": _link_name(pair[0]), "to": _link_name(pair[1]),
-                        "rules": _link_text(view, definition, lines, pair, pairs_in),
-                        "id": f"edge_{ids[pair[0]]}_{ids[pair[1]]}" if plain else f"link_{n}"})
-    return {"numbered": True, "entries": entries}
+    return _emit(definition, view, layout, pairs, tag_html, captions, module_size)
 
 
 def _flip(point, height):
@@ -364,15 +286,8 @@ def _bezier(points, height, arrow=True):
     return f"e,{_flip(tip, height)} {body}" if arrow else body
 
 
-def _emit(definition, view: View, layout: Layout, pairs, tag_html, captions, module_size, entries=()) -> Digraph:
+def _emit(definition, view: View, layout: Layout, pairs, tag_html, captions, module_size) -> Digraph:
     height = layout.height
-    table = None
-    if entries:
-        # Wider than a small diagram when the legend is long, so the page does not become a tall strip.
-        lines = sum(1 + len(entry[3]) for entry in entries)
-        table, table_w, table_h = _legend_table(entries, max(layout.width, 420.0, 70 * lines ** 0.5))
-        height += 36 + table_h
-        layout.width = max(layout.width, table_w + 30)
     graph = Digraph("machine")
     graph.attr(layout="nop2", bgcolor="transparent", pad="0.1", bb=f"0,0,{layout.width:.2f},{height:.2f}")
     graph.attr("node", shape="circle", fontname="Helvetica", color=LINE, fixedsize="true")
@@ -420,9 +335,6 @@ def _emit(definition, view: View, layout: Layout, pairs, tag_html, captions, mod
         if key not in grouped_states:
             add_state(graph, key)
 
-    if table:
-        graph.node("legend", shape="plaintext", fixedsize="false", label="<" + table + ">", id="legend",
-                   pos=_flip((layout.width / 2, layout.height + 36 + table_h / 2), height))
     if layout.start:
         graph.node("start_arrow", shape="point", label="", width="0.04", height="0.04", pos=_flip(layout.start[0], height))
         graph.edge("start_arrow", identifiers[view.start], pos=_bezier(layout.start, height))

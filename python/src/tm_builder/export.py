@@ -29,11 +29,11 @@ def _slug(name: str) -> str:
 
 
 def module_diagram(definition: MachineDefinition, module: str | None = None) -> str:
-    """DOT with a legend for one module and its neighbours, or the overview of all modules when ``module`` is None."""
+    """DOT for one module and its neighbours, or the overview of all modules when ``module`` is None."""
     if module is None:
-        return machine_diagram(definition, legend=True,
+        return machine_diagram(definition,
                                collapsed=[m.name for m in effective_modules(definition)]).source
-    return machine_diagram(definition, legend=True, focus=module).source
+    return machine_diagram(definition, focus=module).source
 
 
 def module_diagrams(definition: MachineDefinition) -> dict[str, str]:
@@ -60,7 +60,7 @@ def export_diagram(definition: MachineDefinition, target: Path, split: bool = Fa
         return target
     if target.suffix.lower() not in ('.svg', '.dot'):
         raise ValueError('Choose a .svg or .dot output file.')
-    dot = machine_diagram(definition, legend=True).source
+    dot = machine_diagram(definition).source
     rendered = dot if target.suffix.lower() == '.dot' else render_svg(dot)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(rendered)

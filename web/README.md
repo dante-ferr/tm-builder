@@ -91,8 +91,8 @@ cancels. Deleting a group leaves its states on the graph. Multiple
 rules on one connection are navigated with previous/next arrows in the
 editor. There is no separate state or transition list; YAML remains the list view.
 
-There are no overlays: editors, machine settings, starting tapes, export, the
-connection legend, and the limit notice open as a second page of the sidebar.
+There are no overlays: editors, machine settings, starting tapes, export, and
+the limit notice open as a second page of the sidebar.
 Its back button or Escape returns to the library, and opening another page
 replaces the current one. Opening a page never moves the camera. Camera keyboard
 shortcuts ignore focused form controls.

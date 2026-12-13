@@ -50,4 +50,4 @@ Groups defined in the YAML are *modules*. When more than 30 states are left outs
 
 - **Overview** shows every module as one node with only the links between modules; **All states** shows everything.
 - Double-click a module node to expand it, or a module's box to collapse it.
-- Export → **SVG per module (zip)**, or `tm-builder graph MACHINE --split --output DIR`, writes `00-overview.svg` (how the modules connect) plus one SVG per module with its neighbours and its own connection legend.
+- Export → **SVG per module (zip)**, or `tm-builder graph MACHINE --split --output DIR`, writes `00-overview.svg` (how the modules connect) plus one SVG per module with its neighbours.

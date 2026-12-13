@@ -310,22 +310,9 @@ class MachineTests(unittest.TestCase):
         columns = [cells[s][1] for s in side]
         self.assertEqual(columns, list(range(columns[0], columns[0] + 2)))
 
-    def test_legend_only_for_numbered_connections(self):
-        from tm_builder.diagram import edge_legend
-        copy, _ = parse_definition(SOURCE)
-        self.assertEqual(edge_legend(copy), {'numbered': False, 'entries': []})
-        mt = (Path(__file__).parents[2] / 'data/examples/machines/binary_counter.yaml').read_text()
-        definition, _ = parse_definition(mt)
-        legend = edge_legend(definition)
-        if legend['numbered']:
-            self.assertIn('id=legend', machine_diagram(definition, legend=True).source)
-            self.assertNotIn('id=legend', machine_diagram(definition).source)
-        numbered = machine_diagram(definition, labels='numbers', legend=True).source
-        self.assertIn('id=legend', numbered)
-
     def test_modules_collapse_focus_and_auto_sections(self):
         import yaml
-        from tm_builder.diagram import module_names, view_legend
+        from tm_builder.diagram import module_names
         from tm_builder.modules import effective_modules
         data = yaml.safe_load(SOURCE)
         data['groups'] = {'Scan': list(parse_definition(SOURCE)[0].states[:2])}
@@ -336,8 +323,7 @@ class MachineTests(unittest.TestCase):
         self.assertNotIn('cluster_0', overview)
         expanded = machine_diagram(definition).source
         self.assertIn('id=group_0', expanded)
-        self.assertEqual(view_legend(definition, ['Scan'])['numbered'], 'link_1' in overview or 'id=link_' in overview)
-        focus = machine_diagram(definition, focus='Scan', legend=True).source
+        focus = machine_diagram(definition, focus='Scan').source
         self.assertIn('id=group_0', focus)
         with self.assertRaises(ValueError):
             machine_diagram(definition, focus='Nope')
@@ -357,11 +343,9 @@ class MachineTests(unittest.TestCase):
         definition, _ = parse_definition(SOURCE)
         with patch.object(diagram, 'build_layout', side_effect=diagram.build_layout) as build:
             view = machine_diagram(definition, labels='numbers').source
-            exported = machine_diagram(definition, labels='numbers', legend=True).source
             self.assertEqual(machine_diagram(definition, labels='numbers').source, view)
         self.assertEqual(build.call_count, 1)
-        self.assertIn('id=legend', exported)
-        self.assertNotIn('id=legend', view)   # the legend does not leak into the cached layout
+        self.assertNotIn('id=legend', view)
 
 
     def test_transition_texts_keep_clear_of_everything_else(self):

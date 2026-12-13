@@ -29,18 +29,17 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
   const graph = useRef<HTMLDivElement>(null);
   const navigation = useRef<Navigation | null>(null);
   // What is on screen. It stays until the next diagram is ready, so it can move into place.
-  const [drawn, setDrawn] = useState<{svg: SVGSVGElement; machine: Machine; dot: string; collapsed: string[]; legend: Machine['legend']} | null>(null);
+  const [drawn, setDrawn] = useState<{svg: SVGSVGElement; machine: Machine; dot: string; collapsed: string[]} | null>(null);
   const drawnRef = useRef(drawn);
   const svg = drawn?.svg || null;
   const graphMachine = drawn?.machine || null;
   const transition = useRef<Transition | null>(null);
   const [renderError, setRenderError] = useState('');
   const [rendering, setRendering] = useState(false);
-  const [legendOpen, setLegendOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<string[]>([]);
-  const [view, setView] = useState<{key: string; dot: string; legend: Machine['legend']} | null>(null);
+  const [view, setView] = useState<{key: string; dot: string} | null>(null);
   const viewKey = machine ? `${machine.revision}|${collapsed.join('\0')}` : '';
-  const shown = !machine ? null : !collapsed.length ? {dot: machine.dot, legend: machine.legend} : view?.key === viewKey ? view : null;
+  const shown = !machine ? null : !collapsed.length ? {dot: machine.dot} : view?.key === viewKey ? view : null;
   useEffect(() => {setCollapsed([]);}, [machine?.path]);
   useEffect(() => {
     if (!machine || !collapsed.length) return;
@@ -68,7 +67,7 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
     if (!machine) {clear(); setRendering(false); return;}
     if (!shown) return; // a collapsed view is on its way
     const previous = drawnRef.current?.machine.path === machine.path ? drawnRef.current : null;
-    const next = {machine, dot: shown.dot, collapsed, legend: shown.legend};
+    const next = {machine, dot: shown.dot, collapsed};
     if (previous?.dot === shown.dot) {show({...next, svg: previous.svg}); return;}
     setRendering(true);
     loadGraphviz().then(viz => {
@@ -167,7 +166,7 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
     return () => {target?.classList.remove(mark);};
   }, [svg, graphMachine, editing?.state, editing?.from, editing?.to, editing?.group]);
   return <section className="graph-panel panel" id="graph-panel" aria-label="State graph">
-    <div className="panel-heading"><div className="panel-title"><Icon name="graph" size={17} /><h2>State graph</h2><span className="subtle">{machine ? `${machine.states.length} states${Object.keys(machine.definition.groups).length ? ` · ${Object.keys(machine.definition.groups).length} ${Object.keys(machine.definition.groups).length === 1 ? 'group' : 'groups'}` : ''} · ${machine.tapes} ${machine.tapes === 1 ? 'tape' : 'tapes'}` : 'Visualization'}</span></div><div className="graph-actions">{tools}<div className="graph-view-tools" role="toolbar" aria-label="Graph view tools"><button className="icon-button" onClick={() => navigation.current?.zoom(.8)} disabled={!svg} aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.zoom(1.25)} disabled={!svg} aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.fit()} disabled={!svg} aria-label="Fit view" title="Fit view"><Icon name="fit" size={16} /></button></div>{machine && machine.modules.length > 1 && <><button type="button" className="text-button" aria-pressed={collapsed.length === machine.modules.length} title="Show every module as one node" onClick={() => setCollapsed(machine.modules.map(m => m.name))}>Overview</button><button type="button" className="text-button" aria-pressed={!collapsed.length} title="Show every state" onClick={() => setCollapsed([])}>All states</button></>}{drawn?.legend.numbered && <button type="button" className="icon-button legend-toggle" aria-pressed={legendOpen} aria-label="Connection legend" title="Connection legend" onClick={() => setLegendOpen(open => !open)}><Icon name="library" size={16} /></button>}<ExportDialog machine={machine} svg={svg} /></div>{actions}</div>
+    <div className="panel-heading"><div className="panel-title"><Icon name="graph" size={17} /><h2>State graph</h2><span className="subtle">{machine ? `${machine.states.length} states${Object.keys(machine.definition.groups).length ? ` · ${Object.keys(machine.definition.groups).length} ${Object.keys(machine.definition.groups).length === 1 ? 'group' : 'groups'}` : ''} · ${machine.tapes} ${machine.tapes === 1 ? 'tape' : 'tapes'}` : 'Visualization'}</span></div><div className="graph-actions">{tools}<div className="graph-view-tools" role="toolbar" aria-label="Graph view tools"><button className="icon-button" onClick={() => navigation.current?.zoom(.8)} disabled={!svg} aria-label="Zoom out" title="Zoom out"><Icon name="minus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.zoom(1.25)} disabled={!svg} aria-label="Zoom in" title="Zoom in"><Icon name="plus" size={16} /></button><button className="icon-button" onClick={() => navigation.current?.fit()} disabled={!svg} aria-label="Fit view" title="Fit view"><Icon name="fit" size={16} /></button></div>{machine && machine.modules.length > 1 && <><button type="button" className="text-button" aria-pressed={collapsed.length === machine.modules.length} title="Show every module as one node" onClick={() => setCollapsed(machine.modules.map(m => m.name))}>Overview</button><button type="button" className="text-button" aria-pressed={!collapsed.length} title="Show every state" onClick={() => setCollapsed([])}>All states</button></>}<ExportDialog machine={machine} svg={svg} /></div>{actions}</div>
     <div className="graph-stage"><div id="graph" ref={graph} className={`graph-canvas ${addingState ? 'adding-state' : ''}`} onClick={event => {
       if (!addingState || !svg || (event.target as Element).closest('.node, .edge, .cluster')) return;
       onCanvas?.();
@@ -175,20 +174,6 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
       if (!addingState || !svg || event.key !== 'Enter' || event.target !== event.currentTarget) return;
       event.preventDefault(); onCanvas?.();
     }} tabIndex={0} aria-label="Rendered machine diagram" aria-describedby="graph-help" />
-      {svg && drawn?.legend.numbered && legendOpen && <SidebarPage title="Connections" onClose={() => setLegendOpen(false)}><div className="graph-connections">
-        <ol>{drawn.legend.entries.map(entry => {
-          const id = `#${entry.id}`;
-          return <li key={entry.number}><button type="button"
-            onMouseEnter={() => svg.querySelector(id)?.classList.add('legend-hover')}
-            onMouseLeave={() => svg.querySelector(id)?.classList.remove('legend-hover')}
-            onFocus={() => svg.querySelector(id)?.classList.add('legend-hover')}
-            onBlur={() => svg.querySelector(id)?.classList.remove('legend-hover')}
-            onClick={() => {if (entry.id.startsWith('edge_')) onEdge?.(entry.from, entry.to);}}>
-            <b>{entry.number}</b><span>{entry.from} → {entry.to}</span>
-            {entry.rules.map((rule, index) => <code key={index}>{rule}</code>)}
-          </button></li>;
-        })}</ol>
-      </div></SidebarPage>}
       {!svg && <div className="graph-empty">{!machine && machineIssue ? <><h3>This machine cannot be shown</h3><p className="machine-issue" role="alert"><span className="issue-label">Machine</span>{machineIssue}</p></> : <><span className="empty-graph"><i>q₀</i><span>→</span><i>q₁</i><span>→</span><i>q₂</i></span><h3>{renderError ? 'Unable to render diagram' : rendering ? 'Drawing your machine…' : 'Everything starts with a state.'}</h3><p>{renderError || (rendering ? 'Arranging states and transitions.' : 'Choose a machine from your library or import a YAML file to explore its transitions.')}</p>{!machine && <span className="empty-hint"><Icon name="library" size={14} />Your machine library is on the left</span>}</>}</div>}
 
     </div>

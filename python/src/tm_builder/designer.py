@@ -17,7 +17,7 @@ import webbrowser
 
 from tm_builder.definition import DefinitionError, parse_definition
 from tm_builder.editing import edit_yaml, _dump
-from tm_builder.diagram import edge_legend, machine_diagram, module_names, view_legend
+from tm_builder.diagram import machine_diagram, module_names
 from tm_builder.inputs import parse_inputs
 from tm_builder.simulation import simulate
 from tm_builder.execution_limits import execution_limits
@@ -170,7 +170,7 @@ class DiagramSource:
             definition, warnings = parse_definition(source)
             self.definition = definition
             result.update(valid=True, name=definition.name, dot=machine_diagram(definition).source,
-                          export_dot=machine_diagram(definition, legend=True).source, legend=edge_legend(definition), modules=module_names(definition),
+                          modules=module_names(definition),
                           model=definition.model, tapes=definition.tapes, states=definition.states,
                           source=source, definition=definition.model_dump(by_alias=True, mode='json', exclude_none=True),
                           diagnostics=[asdict(d) for d in warnings])
@@ -310,8 +310,7 @@ class DiagramSource:
         focus = data.get('focus')
         if not isinstance(collapsed, list) or not all(isinstance(n, str) for n in collapsed) or not (focus is None or isinstance(focus, str)):
             raise ValueError('Expected a list of module names and an optional focus module.')
-        return {'dot': machine_diagram(definition, collapsed=collapsed, focus=focus).source,
-                'legend': view_legend(definition, collapsed, focus)}
+        return {'dot': machine_diagram(definition, collapsed=collapsed, focus=focus).source}
 
     def export(self, data):
         from tm_builder.web_export import export_download

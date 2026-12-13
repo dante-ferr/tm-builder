@@ -31,7 +31,7 @@ def main() -> None:
         if name == "graph":
             cmd.add_argument("--output", default="output/machine.svg")
             cmd.add_argument("--split", action="store_true",
-                             help="Write an overview plus one SVG per module (with legends) into the --output directory")
+                             help="Write an overview plus one SVG per module into the --output directory")
         if name == "table":
             cmd.add_argument("--output", help="Output path (extension must match format)")
             cmd.add_argument("--format", choices=("csv", "image", "tex"))

@@ -319,13 +319,6 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -1px; margin-bottom: 9px
 .create-machine-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .create-machine-actions button { font-size: 11px; padding: 7px 9px; }
 
-#graph .edge.legend-hover path, #graph .edge.legend-hover polygon:first-of-type { stroke: var(--accent); stroke-width: 3; }
-#graph .edge.legend-hover polygon:first-of-type { fill: var(--accent); }
-.graph-connections ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.graph-connections li button { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 34px 1fr; width: 100%; padding: 4px 6px; border-radius: 5px; cursor: pointer; }
-.graph-connections li button:hover, .graph-connections li button:focus-visible { background: var(--accent-soft); }
-.graph-connections li b { grid-row: span 99; color: var(--accent); }
-.graph-connections li code { grid-column: 2; font-size: 11px; color: var(--muted); white-space: pre-wrap; }
 
 #graph .collapsible { cursor: zoom-in; }
 #graph .cluster.collapsible { cursor: zoom-out; }
