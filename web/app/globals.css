@@ -101,7 +101,8 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -1px; margin-bottom: 9px
 .icon-button { min-height: 28px; width: 28px; padding: 5px; background: transparent; border-color: transparent; }
 .graph-stage { flex: 1; position: relative; display: grid; min-height: 230px; }
 .graph-canvas { position: absolute; inset: 0; overflow: hidden; background: radial-gradient(var(--dots) .7px, transparent .7px) 0 0 / 18px 18px, var(--graph-canvas); }
-.graph-canvas > svg { position: absolute; left: 0; top: 0; display: block; max-width: none; transform-origin: 0 0; will-change: transform; transition: transform 180ms cubic-bezier(.2, .75, .25, 1); }
+.graph-canvas > svg { position: absolute; left: 0; top: 0; display: block; max-width: none; transform-origin: 0 0; transition: transform 180ms cubic-bezier(.2, .75, .25, 1); }
+.graph-canvas.moving > svg { will-change: transform; }
 .graph-canvas.panning > svg { transition: none; }
 .graph-canvas.panning { cursor: grabbing; user-select: none; }
 .graph-canvas:focus-visible { outline-offset: -3px; }

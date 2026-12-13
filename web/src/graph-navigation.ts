@@ -23,8 +23,17 @@ export function mountGraphNavigation(graph: HTMLElement, signal: AbortSignal, on
     offsetY = graph.clientHeight / 2 - (center.y - svg.viewBox.baseVal.y) * scale;
     updateView();
   }
+  // The SVG is promoted to a compositor layer (CSS `will-change`) only while the
+  // view moves, for smooth zooming. Once idle the promotion is dropped, so the
+  // browser re-rasterizes the vectors at the current scale instead of
+  // stretching a stale bitmap.
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  signal.addEventListener('abort', () => clearTimeout(settle));
   function updateView() {
     if (!svg) return;
+    graph.classList.add('moving');
+    clearTimeout(settle);
+    settle = setTimeout(() => graph.classList.remove('moving'), 250);
     const {width, height} = svg.viewBox.baseVal;
     svg.style.width = `${width}px`;
     svg.style.height = `${height}px`;
