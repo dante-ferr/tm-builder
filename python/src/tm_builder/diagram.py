@@ -272,7 +272,7 @@ def _prepare(definition: MachineDefinition, labels: str, view: View):
             size[key] = (max(56.0, width / 2 + 16), 14.0 * (len(captions[key]) + 1) / 2 + 12)
             rect.add(key)
         else:
-            r = max(NODE_R, text_width(key) / 2 + 7) + (3 if key in definition.accept else 0)
+            r = NODE_R + (3 if key in definition.accept else 0)   # states have one fixed size; the label shrinks to fit
             size[key] = (r, r)
     known = set(view.keys)
     spec = Spec(states=view.keys, start=view.start,
@@ -383,8 +383,10 @@ def _emit(definition, view: View, layout: Layout, pairs, tag_html, captions, mod
                         style="rounded,filled", fillcolor="#e4e7f4", color="#8b93b8", penwidth="1.6",
                         fontsize="13", fontcolor="#202236")
             return
+        room = 1.45 * NODE_R   # width of the text that fits in the circle (inside the inner ring of accept states)
+        font = max(5.0, min(14.0, 14.0 * room / max(text_width(key), 1.0)))
         target.node(identifiers[key], label=escape(key), id=identifiers[key], pos=_flip((x, y), height),
-                    width=f"{2 * rw / 72:.3f}", height=f"{2 * rw / 72:.3f}",
+                    width=f"{2 * rw / 72:.3f}", height=f"{2 * rw / 72:.3f}", fontsize=f"{font:.1f}",
                     shape="doublecircle" if key in definition.accept else "circle",
                     color="#d14c49" if key in definition.reject else LINE)
 
