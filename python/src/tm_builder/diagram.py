@@ -63,7 +63,6 @@ class View:
     links: dict[tuple[str, str], list[tuple[str, str]]]  # node pair -> underlying state pairs
     expanded: list[tuple[int, Module]]                  # modules drawn as boxes, with their index
     start: str | None
-    numbered_forced: bool
 
 
 def _module_key(name: str) -> str:
@@ -112,8 +111,7 @@ def build_view(definition: MachineDefinition, collapsed: Iterable[str] = (), foc
     keys = list(wanted)
     start = key(definition.start) if definition.start and key(definition.start) in wanted else None
     expanded = [(i, m) for i, m in enumerate(modules) if m.name not in shut and (focus is None or m.name == focus)]
-    forced = any(len(v) > 1 or k[0].startswith("module:") or k[1].startswith("module:") for k, v in links.items())
-    return View(modules, keys, links, expanded, start, forced)
+    return View(modules, keys, links, expanded, start)
 
 
 def module_names(definition: MachineDefinition) -> list[dict]:
@@ -192,7 +190,6 @@ def _module_shapes(definition: MachineDefinition, labels: str, names: list[str])
 def _prepare(definition: MachineDefinition, labels: str, view: View):
     """The layout input for a view, with the tag markup and captions used to draw it."""
     grouped, lines, numbers = _connections(definition, labels)
-    numbers = numbers or view.numbered_forced
     pairs = list(view.links)
     texts = {pair: _link_text(view, definition, lines, pair, view.links[pair]) for pair in pairs}
     tag_size = {}
