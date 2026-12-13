@@ -46,7 +46,7 @@ of an infinite computation. There is no unbounded execution mode.
 
 ## Modules
 
-Groups defined in the YAML are *modules*. When more than 30 states are left outside every group, the viewer also splits them into consecutive “Section” modules, cut where the fewest transitions cross (a view only; the YAML is not changed).
+Groups defined in the YAML are *modules*. When more than 30 states are left outside every group, the viewer also splits them into consecutive “Seção” modules, cut where the fewest transitions cross (a view only; the YAML is not changed).
 
 - **Overview** shows every module as one node with only the links between modules; **All states** shows everything.
 - Double-click a module node to expand it, or a module's box to collapse it.

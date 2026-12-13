@@ -1,0 +1,36 @@
+name: Big
+model: nondeterministic
+tapes: 2
+blank: _
+input_alphabet: [a, b]
+tape_alphabet: [a, b, x, _]
+states: [start, scan, mark, left, right, check, copy, back, verify, flip, accept, reject]
+start: start
+accept: [accept]
+reject: [reject]
+groups:
+  Scan: [scan, mark, left]
+  Copy: [right, copy, back]
+transitions:
+  - {from: start, tapes: [[a, a, R], [_, _, S]], to: scan}
+  - {from: start, tapes: [[b, b, R], [_, _, S]], to: scan}
+  - {from: scan, tapes: [[a, a, R], [_, _, S]], to: scan}
+  - {from: scan, tapes: [[b, x, R], [_, b, R]], to: mark}
+  - {from: scan, tapes: [[_, _, L], [_, _, S]], to: check}
+  - {from: mark, tapes: [[a, a, L], [_, _, S]], to: left}
+  - {from: mark, tapes: [[b, b, R], [b, b, R]], to: right}
+  - {from: left, tapes: [[a, a, L], [_, _, S]], to: left}
+  - {from: left, tapes: [[x, x, R], [_, _, S]], to: scan}
+  - {from: right, tapes: [[a, a, R], [_, a, R]], to: copy}
+  - {from: right, tapes: [[_, _, L], [_, _, S]], to: back}
+  - {from: copy, tapes: [[a, a, R], [_, a, R]], to: copy}
+  - {from: copy, tapes: [[_, _, L], [_, _, L]], to: back}
+  - {from: back, tapes: [[a, a, L], [a, a, L]], to: back}
+  - {from: back, tapes: [[x, x, R], [_, _, S]], to: verify}
+  - {from: verify, tapes: [[a, b, S], [_, _, S]], to: flip}
+  - {from: verify, tapes: [[_, _, S], [_, _, S]], to: accept}
+  - {from: flip, tapes: [[b, a, R], [_, _, S]], to: verify}
+  - {from: flip, tapes: [[x, x, S], [_, _, S]], to: reject}
+  - {from: check, tapes: [[x, x, S], [_, _, S]], to: accept}
+  - {from: check, tapes: [[a, a, S], [_, _, S]], to: reject}
+  - {from: check, tapes: [[x, x, L], [_, _, S]], to: check}

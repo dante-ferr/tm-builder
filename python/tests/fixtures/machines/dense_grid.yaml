@@ -1,0 +1,107 @@
+name: Grid
+model: nondeterministic
+tapes: 3
+blank: _
+input_alphabet: [a, b]
+tape_alphabet: [a, b, x, _, "<", i, v, "1", n, "6"]
+states: [ciclo0, ciclo1, ciclo2, ciclo3, ciclo4, ciclo5, ciclo6, ciclo7, ciclo8, ciclo9, ciclo10, ciclo11, ciclo12, ciclo13, ciclo14, ciclo15, ciclo16, ciclo17, ciclo18, ciclo19]
+start: ciclo0
+accept: []
+reject: []
+groups:
+  Mod: [ciclo0, ciclo1, ciclo2, ciclo3, ciclo4, ciclo5, ciclo6, ciclo7, ciclo8, ciclo9, ciclo10, ciclo11, ciclo12, ciclo13, ciclo14, ciclo15, ciclo16, ciclo17, ciclo18, ciclo19]
+transitions:
+  - {from: ciclo0, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo0}
+  - {from: ciclo0, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo0}
+  - {from: ciclo0, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo1}
+  - {from: ciclo1, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo0}
+  - {from: ciclo1, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo0}
+  - {from: ciclo1, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo1}
+  - {from: ciclo1, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo1}
+  - {from: ciclo1, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo2}
+  - {from: ciclo2, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo1}
+  - {from: ciclo2, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo1}
+  - {from: ciclo2, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo2}
+  - {from: ciclo2, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo2}
+  - {from: ciclo2, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo3}
+  - {from: ciclo3, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo2}
+  - {from: ciclo3, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo2}
+  - {from: ciclo3, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo3}
+  - {from: ciclo3, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo3}
+  - {from: ciclo3, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo4}
+  - {from: ciclo4, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo3}
+  - {from: ciclo4, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo3}
+  - {from: ciclo4, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo4}
+  - {from: ciclo4, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo4}
+  - {from: ciclo5, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo5}
+  - {from: ciclo5, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo5}
+  - {from: ciclo5, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo6}
+  - {from: ciclo6, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo5}
+  - {from: ciclo6, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo5}
+  - {from: ciclo6, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo6}
+  - {from: ciclo6, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo6}
+  - {from: ciclo6, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo7}
+  - {from: ciclo7, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo6}
+  - {from: ciclo7, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo6}
+  - {from: ciclo7, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo7}
+  - {from: ciclo7, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo7}
+  - {from: ciclo7, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo8}
+  - {from: ciclo8, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo7}
+  - {from: ciclo8, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo7}
+  - {from: ciclo8, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo8}
+  - {from: ciclo8, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo8}
+  - {from: ciclo8, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo9}
+  - {from: ciclo9, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo8}
+  - {from: ciclo9, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo8}
+  - {from: ciclo9, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo9}
+  - {from: ciclo9, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo9}
+  - {from: ciclo10, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo10}
+  - {from: ciclo10, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo10}
+  - {from: ciclo10, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo11}
+  - {from: ciclo11, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo10}
+  - {from: ciclo11, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo10}
+  - {from: ciclo11, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo11}
+  - {from: ciclo11, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo11}
+  - {from: ciclo11, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo12}
+  - {from: ciclo12, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo11}
+  - {from: ciclo12, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo11}
+  - {from: ciclo12, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo12}
+  - {from: ciclo12, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo12}
+  - {from: ciclo12, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo13}
+  - {from: ciclo13, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo12}
+  - {from: ciclo13, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo12}
+  - {from: ciclo13, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo13}
+  - {from: ciclo13, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo13}
+  - {from: ciclo13, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo14}
+  - {from: ciclo14, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo13}
+  - {from: ciclo14, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo13}
+  - {from: ciclo14, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo14}
+  - {from: ciclo14, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo14}
+  - {from: ciclo15, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo15}
+  - {from: ciclo15, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo15}
+  - {from: ciclo15, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo16}
+  - {from: ciclo16, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo15}
+  - {from: ciclo16, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo15}
+  - {from: ciclo16, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo16}
+  - {from: ciclo16, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo16}
+  - {from: ciclo16, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo17}
+  - {from: ciclo17, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo16}
+  - {from: ciclo17, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo16}
+  - {from: ciclo17, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo17}
+  - {from: ciclo17, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo17}
+  - {from: ciclo17, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo18}
+  - {from: ciclo18, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo17}
+  - {from: ciclo18, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo17}
+  - {from: ciclo18, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo18}
+  - {from: ciclo18, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo18}
+  - {from: ciclo18, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo19}
+  - {from: ciclo19, tapes: [["<", "<", S], ["n", "_", L], ["6", "i", S]], to: ciclo18}
+  - {from: ciclo19, tapes: [["<", "<", S], ["_", "1", R], ["v", "v", S]], to: ciclo18}
+  - {from: ciclo19, tapes: [["<", "<", S], ["_", "_", R], ["i", "v", S]], to: ciclo19}
+  - {from: ciclo19, tapes: [["a", "<", S], ["b", "<", R], ["i", "v", S]], to: ciclo19}
+  - {from: ciclo4, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo9}
+  - {from: ciclo9, tapes: [["<", "<", S], ["x", "_", L], ["i", "i", S]], to: ciclo0}
+  - {from: ciclo9, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo14}
+  - {from: ciclo14, tapes: [["<", "<", S], ["x", "_", L], ["i", "i", S]], to: ciclo5}
+  - {from: ciclo14, tapes: [["<", "<", S], ["1", "_", L], ["i", "i", S]], to: ciclo19}
+  - {from: ciclo19, tapes: [["<", "<", S], ["x", "_", L], ["i", "i", S]], to: ciclo10}

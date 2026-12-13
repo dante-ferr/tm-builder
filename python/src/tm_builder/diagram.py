@@ -17,7 +17,14 @@ from tm_builder.modules import Module, effective_modules
 
 LINE = "#64748b"
 TAG_FILL = "#f4f5fb"
+# Neighbouring connections cycle through these (colour, line style) so wires running side by side can be told apart.
+EDGE_STYLES = (
+    (LINE, "solid"), ("#2563eb", "dashed"), ("#c2410c", "solid"), ("#0f766e", "dashed"),
+    ("#7c3aed", "solid"), ("#b45309", "dashed"), ("#be185d", "solid"), ("#4d7c0f", "dashed"),
+)
 TAG_SIZE = 10
+TEXT_SIZE = 8      # transition texts
+TEXT_LINE = 10.0   # their line height
 CORNER = 5.0
 
 
@@ -41,8 +48,7 @@ def _connections(definition: MachineDefinition, labels: str = "auto"):
         grouped[t.source, t.to].append(t)
     lines = {pair: rule_lines(definition, rules) for pair, rules in grouped.items()}
     if labels == "auto":
-        small = sum(len(v) for v in lines.values()) <= 36 and definition.tapes <= 3
-        labels = "text" if small else "numbers"
+        labels = "text"      # the transitions themselves, whatever their number; the layout spaces the diagram for them
     return grouped, lines, labels == "numbers"
 
 
@@ -255,10 +261,14 @@ def _prepare(definition: MachineDefinition, labels: str, view: View):
             w, h = max(17.0, text_width(text, TAG_SIZE) + 9), 14.0
             tag_html[pair] = f'<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0" CELLPADDING="0" BGCOLOR="{TAG_FILL}" COLOR="{LINE}"><TR><TD WIDTH="{w:.0f}" HEIGHT="{h:.0f}" FIXEDSIZE="TRUE"><FONT POINT-SIZE="{TAG_SIZE}">{text}</FONT></TD></TR></TABLE>'
         else:
-            w = max(text_width(line, 11) for line in texts[pair]) + 10
-            h = len(texts[pair]) * 14.0 + 4
-            rows = "".join(f'<TR><TD ALIGN="LEFT" BALIGN="LEFT" WIDTH="{w:.0f}" HEIGHT="14" FIXEDSIZE="TRUE"><FONT POINT-SIZE="11">{html_escape(line)}</FONT></TD></TR>'
-                           for line in texts[pair])
+            # One row per tape, so a multi-tape rule is narrow; a small gap separates the rules.
+            rules = [line.split("  |  ") for line in texts[pair]]
+            w = max(text_width(part, TEXT_SIZE) for rule in rules for part in rule) + 6
+            gap = 3
+            h = sum(len(rule) for rule in rules) * TEXT_LINE + gap * (len(rules) - 1) + 2
+            spacer = f'<TR><TD WIDTH="{w:.0f}" HEIGHT="{gap}" FIXEDSIZE="TRUE"></TD></TR>'
+            rows = spacer.join("".join(f'<TR><TD ALIGN="LEFT" BALIGN="LEFT" WIDTH="{w:.0f}" HEIGHT="{TEXT_LINE:.0f}" FIXEDSIZE="TRUE"><FONT POINT-SIZE="{TEXT_SIZE}">{html_escape(part)}</FONT></TD></TR>'
+                                       for part in rule) for rule in rules)
             tag_html[pair] = f'<TABLE BORDER="0" CELLBORDER="0" CELLSPACING="0" CELLPADDING="0" BGCOLOR="{TAG_FILL}">{rows}</TABLE>'
         tag_size[pair] = (w, h)
 
@@ -425,6 +435,9 @@ def _emit(definition, view: View, layout: Layout, pairs, tag_html, captions, mod
             path = _bezier(layout.wires[pair], height)
         plain = not (source.startswith("module:") or target.startswith("module:"))
         edge_id = (f"edge_{definition.states.index(source)}_{definition.states.index(target)}" if plain else f"link_{n}")
-        graph.edge(identifiers[source], identifiers[target], label="<" + tag_html[pair] + ">",
-                   lp=_flip(layout.tags[pair], height), pos=path, id=edge_id)
+        colour, line_style = EDGE_STYLES[(n - 1) % len(EDGE_STYLES)]
+        tag = tag_html[pair].replace(f'COLOR="{LINE}"', f'COLOR="{colour}"').replace("<FONT POINT-SIZE", f'<FONT COLOR="{colour}" POINT-SIZE')
+        graph.edge(identifiers[source], identifiers[target], label="<" + tag + ">",
+                   lp=_flip(layout.tags[pair], height), pos=path, id=edge_id,
+                   color=colour, fontcolor=colour, style=line_style)
     return graph

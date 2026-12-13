@@ -32,7 +32,7 @@ def effective_modules(definition: MachineDefinition) -> list[Module]:
     if len(loose) > AUTO_MIN:
         taken = {m.name for m in modules}
         for number, members in enumerate(cluster_sections(definition, loose), 1):
-            name = f"Section {number}"
+            name = f"Seção {number}"
             while name in taken:
                 name += "'"
             taken.add(name)

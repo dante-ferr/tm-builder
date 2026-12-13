@@ -26,20 +26,21 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 
 # Geometry, in points.
-WIRE_GAP = 10.0      # least distance between two parallel wires (lanes, and wire ends on a side of a state)
-BORDER_GAP = 14.0    # least distance between a wire and a module border
+WIRE_GAP = 14.0      # least distance between two parallel wires (lanes, and wire ends on a side of a state)
+BORDER_GAP = 20.0    # least distance between a wire and a module border
 TRACK = WIRE_GAP     # distance between neighbouring lanes
-BAND_MARGIN = 6.0    # free space between the outer lanes of a channel and the states beside it
-CHAN_MIN = 64.0      # channel between two cells: room for arrows and tags
-GAP_MIN = 22.0       # margin around the diagram
-MODULE_GAP = 104.0   # channel between two group boxes, or a box and loose states
-IN_MIN = 24.0        # channel just inside a group box
+BAND_MARGIN = 9.0    # free space between the outer lanes of a channel and the states beside it
+CHAN_MIN = 80.0      # channel between two cells: room for arrows and tags
+GAP_MIN = 28.0       # margin around the diagram
+MODULE_GAP = 120.0   # channel between two group boxes, or a box and loose states
+IN_MIN = 32.0        # channel just inside a group box
 NODE_R = 24.0
 ATTACH = 6.5         # wire spacing assumed when sizing states before routing; they grow later if needed
 START_PAD = 38.0     # space left of the start state
-LOOP_H = 34.0        # self-loop height
+LOOP_H = 40.0        # self-loop height
 ARROW = 7.0          # arrowhead length used by the DOT writer
 LABEL_LINE = 15.0
+TEXT_GAP = 6.0       # least distance between two transition texts
 
 # Costs used while routing (one unit is about ten points of wire).
 BEND = 14.0
@@ -135,6 +136,7 @@ class Block:
     col_r: list = field(default_factory=list)
     row_pad: list = field(default_factory=list)
     col_pad: list = field(default_factory=list)
+    col_min: list = field(default_factory=list)     # least width of the room right of a column's left padding (self-loop texts)
     row_span: list = field(default_factory=list)
     col_span: list = field(default_factory=list)
     height: float = 0.0
@@ -592,6 +594,9 @@ class Line:
     kind: str            # chan (between cells), in (inside a group box), edge (around loose states), gap (street)
     pad: float = 0.0     # reserved on the outer side for group labels
     extra: float = 0.0   # additional minimum width, e.g. for text labels
+    pitch: float = TRACK  # distance between lanes; grows where a transition text must fit between two lanes
+    room: float = 0.0    # least free space between the outer lanes and the line's edges, for transition texts
+    floor: float = 0.0   # least width, set while spacing out the diagram for transition texts
     outer: bool = False  # street along the edge of the diagram
     block: int = -1      # block whose cells the line runs between; -1 for streets
     id: int = 0
@@ -612,12 +617,16 @@ class Line:
     @property
     def margin(self) -> float:
         """Space between the outer lanes and the edges of the line; ``in`` and ``gap`` lines touch a module border."""
-        return BORDER_GAP if self.kind in ("in", "gap") else BAND_MARGIN + TRACK / 2
+        return max(self.room, BORDER_GAP if self.kind in ("in", "gap") else BAND_MARGIN + TRACK / 2)
 
     def width(self) -> float:
+        return max(self.floor, self.base())
+
+    def base(self) -> float:
+        """Width without the floor set for transition texts."""
         if not self.tracks:
             return self.minimum
-        return max(self.minimum, 2 * self.margin + (self.tracks - 1) * TRACK + self.pad)
+        return max(self.minimum, 2 * self.margin + (self.tracks - 1) * self.pitch + self.pad)
 
 
 @dataclass
@@ -678,13 +687,15 @@ class Grid:
             b.vb = [self._line(1, border if k in (0, w) else "chan", block=b.index) for k in range(w + 1)]
             b.row_r, b.col_r = [NODE_R] * h, [NODE_R] * w
             b.row_pad, b.col_pad = [0.0] * h, [0.0] * w
+            b.col_min = [0.0] * w
         self.occupied = {(home[s], r, c): s for s, (r, c) in cell_of.items()}
         self.least: dict[int, Shape] = {}
         self.fit(size)
         for s, (r, c) in cell_of.items():
             b = blocks[home[s]]
             if s in loops:
-                b.row_pad[r] = max(b.row_pad[r], 0.8 * LOOP_H + spec.tag_size[(s, s)][1] + 12)
+                b.row_pad[r] = max(b.row_pad[r], 0.8 * LOOP_H + spec.tag_size[(s, s)][1] + 16)
+                b.col_min[c] = max(b.col_min[c], spec.tag_size[(s, s)][0] + 20)   # the text above a loop stays in its column
             if s == spec.start:
                 b.col_pad[c] = START_PAD
         for b in blocks:
@@ -772,7 +783,7 @@ class Grid:
                 b.row_pad = list(map(max, b.row_pad, least.pads[0]))
                 b.col_pad = list(map(max, b.col_pad, least.pads[1]))
             rows = [2 * r + p for r, p in zip(b.row_r, b.row_pad)]
-            cols = [2 * r + p for r, p in zip(b.col_r, b.col_pad)]
+            cols = [max(2 * r + p, m + p) for r, p, m in zip(b.col_r, b.col_pad, b.col_min)]
             b.natural = (rows, cols)
             b.row_span, b.height = place(b.hb, rows, least and least.lines_h, least and least.rows)
             b.col_span, b.width = place(b.vb, cols, least and least.lines_v, least and least.cols)
@@ -821,7 +832,7 @@ class Grid:
     def track_coord(self, line: int, track: int) -> float:
         ln = self.lines[line]
         lo = ln.lo + ln.pad
-        return lo + (ln.hi - lo - ln.tracks * TRACK) / 2 + (track + 0.5) * TRACK
+        return lo + (ln.hi - lo - ln.tracks * ln.pitch) / 2 + (track + 0.5) * ln.pitch
 
     def point(self, line: int, ref: tuple) -> float:
         """Position along a line of a vertex ("v", n) or of the middle of a segment ("s", n), in the current geometry."""
@@ -1313,7 +1324,160 @@ def _assign_tracks(grid: Grid, runs: list[Run], id_of: dict[Edge, int]) -> None:
         grid.lines[index].tracks = len(tracks)
 
 
+SPACING_ROUNDS = 16
+FAILURE_AREA = 300000.0      # area of diagram one failed text is worth
+
+
 def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Layout:
+    """Lay the diagram out, then space it out where a transition text found no clear spot: lines with such texts get
+    lanes far enough apart (and room beside them) for the text, and short stretches of wire get longer."""
+    growth: dict[int, list[float]] = {}          # line id -> pitch, room, floor
+    best, stalled, fewest = None, 0, None
+    for _ in range(SPACING_ROUNDS):
+        for line in grid.lines:
+            line.pitch, line.room, line.floor = TRACK, 0.0, 0.0
+            if line.id in growth:
+                line.pitch, line.room, line.floor = growth[line.id]
+        layout, runs_by_edge, failed = _assemble_once(spec, grid, router, dict(size), loops, id_of)
+        score = len(failed) + layout.width * layout.height / FAILURE_AREA     # a text without a spot is worth some space
+        if best is None or score < best[1]:
+            best = (layout, score, {k: list(v) for k, v in growth.items()})
+        # Growing that fixes no text is dropped after a few rounds instead of widening the diagram for nothing.
+        stalled = 0 if fewest is None or len(failed) < fewest else stalled + 1
+        fewest = len(failed) if fewest is None else min(fewest, len(failed))
+        if stalled >= 3 or not failed or not _space_out(spec, grid, router, layout, runs_by_edge, failed, growth):
+            break
+    if best[0] is not layout:       # the last round was no better: draw the best one again
+        for line in grid.lines:
+            line.pitch, line.room, line.floor = TRACK, 0.0, 0.0
+            if line.id in best[2]:
+                line.pitch, line.room, line.floor = best[2][line.id]
+        layout = _assemble_once(spec, grid, router, dict(size), loops, id_of)[0]
+    return layout
+
+
+def _space_out(spec: Spec, grid: Grid, router: Router, layout: Layout, runs_by_edge: dict[Edge, list[Run]], failed: list[Edge],
+               growth: dict[int, list[float]]) -> bool:
+    """Make room for the texts of ``failed`` wires on their longest horizontal stretch (or the longest one at all).
+    Returns whether anything changed."""
+    changed = False
+
+    def bump(line: int, pitch: float = 0.0, room: float = 0.0, wider: float = 0.0, floor: float = 0.0) -> None:
+        """Grow a line: ``wider`` adds to its current width (for a shortfall measured in the current geometry),
+        ``floor`` gives the width it needs outright."""
+        nonlocal changed
+        g = growth.setdefault(line, [TRACK, 0.0, 0.0])
+        new = [max(g[0], pitch), max(g[1], room), max(g[2], grid.lines[line].width() + wider if wider else 0.0, floor)]
+        if new != g:
+            growth[line] = new
+            changed = True
+
+    def grow(stretch, w: float, h: float) -> None:
+        length, k, horizontal, p, q, stub = stretch
+        line = runs[k].line
+        if stub:
+            along = w if horizontal else h
+        elif horizontal:
+            bump(line, pitch=h + 6, room=h + 6)
+            along = w
+        else:
+            bump(line, room=w + 6)
+            along = h
+        deficit = along + 20 - length
+        if deficit > 0:
+            lo, hi = (min(p[0], q[0]), max(p[0], q[0])) if horizontal else (min(p[1], q[1]), max(p[1], q[1]))
+            # Lines crossing the stretch: a line inside it adds its whole growth, one at its end only half.
+            crossing = [ln for ln in grid.lines if (ln.axis == grid.lines[line].axis) == stub and ln.lo < hi - 1 and ln.hi > lo + 1]
+            if crossing:
+                best = max(crossing, key=lambda ln: min(ln.hi, hi) - max(ln.lo, lo))
+                inside = lo <= best.lo and best.hi <= hi
+                bump(best.id, wider=deficit if inside else 2 * deficit)
+
+    for edge in failed:
+        w, h = spec.tag_size[edge]
+        cx, cy = layout.tags[edge]
+        # Out of the diagram: widen the street along that side.
+        for line, over in ((grid.vs[0], w / 2 - cx), (grid.vs[-1], cx + w / 2 - layout.width),
+                           (grid.hs[0], h / 2 - cy), (grid.hs[-1], cy + h / 2 - layout.height)):
+            if over > -2:
+                bump(line.id, wider=over + 6)
+        if edge in router.straight:
+            # Between two aligned states: the channels between them must leave a clear stretch beside the lanes.
+            (ra, ca), (rb, cb) = grid.cell_of[edge[0]], grid.cell_of[edge[1]]
+            blk = grid.blocks[grid.home[edge[0]]]
+            if ra == rb:
+                lines, more = blk.vb[min(ca, cb) + 1:max(ca, cb) + 1], w + 6
+                for side in (blk.hb[ra], blk.hb[ra + 1]):       # the text hangs beside the wire, below or above it
+                    # The lanes sit in the middle of the line, so the text, hanging into it, needs room on each side of them.
+                    lanes = 2 * side.margin + (side.tracks - 1) * side.pitch if side.tracks else 0.0
+                    bump(side.id, floor=lanes + 2 * (h - NODE_R + 8) if side.tracks else h - NODE_R + 16)
+            else:
+                lines, more = blk.hb[min(ra, rb) + 1:max(ra, rb) + 1], h + 6
+                for side in (blk.vb[ca], blk.vb[ca + 1]):       # the text lies beside the wire, across its column
+                    bump(side.id, floor=w / 2 + NODE_R + 10)
+            if lines:
+                bump(max(lines, key=lambda ln: ln.base()).id, floor=max(lines, key=lambda ln: ln.base()).base() + more)
+            continue
+        runs = runs_by_edge.get(edge)
+        if not runs or edge[0] == edge[1]:
+            continue
+        stretches = []                 # (length, run index, horizontal, from, to): wire between corners or module borders
+        wire = layout.wires[edge]
+        for index, (p, q) in enumerate(zip(wire, wire[1:])):
+            horizontal = abs(p[1] - q[1]) < 1e-6
+            if index in (0, len(wire) - 2) and len(wire) > 2:      # from a state to its first lane, or from the last lane
+                k = 0 if index == 0 else len(runs) - 1
+                far = q if index == 0 else p
+                if (runs[k].axis == 0) != horizontal and abs(grid.track_coord(runs[k].line, runs[k].track) - far[0 if horizontal else 1]) < 0.5:
+                    stretches.append((abs(q[0] - p[0]) + abs(q[1] - p[1]), k, horizontal, p, q, True))
+                    continue
+            for k, run in enumerate(runs):
+                if (run.axis == 0) == horizontal and abs(grid.track_coord(run.line, run.track) - (p[1] if horizontal else p[0])) < 0.5:
+                    a, b = (p[0], q[0]) if horizontal else (p[1], q[1])
+                    cuts = [a, b]
+                    for _, x0, y0, x1, y1, _, _ in layout.boxes:
+                        across = p[1] if horizontal else p[0]
+                        if (y0 < across < y1) if horizontal else (x0 < across < x1):
+                            cuts += [c for c in ((x0, x1) if horizontal else (y0, y1)) if min(a, b) < c < max(a, b)]
+                    cuts.sort()
+                    for lo, hi in zip(cuts, cuts[1:]):
+                        # Tags keep clear of borders on both sides of a crossing, so only its stretch counts.
+                        end = (lo, p[1]) if horizontal else (p[0], lo)
+                        stretches.append((hi - lo, k, horizontal, end, (hi, p[1]) if horizontal else (p[0], hi), False))
+                    break
+        if not stretches:
+            continue
+        def shared(stretch) -> bool:
+            """Whether another wire runs along it (wires into one state may share their last lane)."""
+            _, _, horizontal, p, q, _ = stretch
+            for other, points in layout.wires.items():
+                if other == edge:
+                    continue
+                for a, b in zip(points, points[1:]):
+                    if horizontal and abs(a[1] - p[1]) < 1 and abs(b[1] - p[1]) < 1 and min(a[0], b[0]) < max(p[0], q[0]) - 1 and max(a[0], b[0]) > min(p[0], q[0]) + 1:
+                        return True
+                    if not horizontal and abs(a[0] - p[0]) < 1 and abs(b[0] - p[0]) < 1 and min(a[1], b[1]) < max(p[1], q[1]) - 1 and max(a[1], b[1]) > min(p[1], q[1]) + 1:
+                        return True
+            return False
+        # Unshared stretches first, horizontal ones, long ones; the next one when a stretch has nothing left to grow.
+        for stretch in sorted(stretches, key=lambda s: (shared(s), not s[2], -s[0])):
+            before = changed
+            changed = False
+            grow(stretch, w, h)
+            if changed:
+                changed = True
+                break
+            changed = before
+        else:
+            # Nothing left to grow for its own stretches: spread every lane it uses a little further.
+            for run in runs:
+                g = growth.get(run.line, [TRACK, 0.0, 0.0])
+                if g[0] < h + 8:
+                    bump(run.line, pitch=g[0] + 6, room=g[1] + 6)
+    return changed
+
+
+def _assemble_once(spec: Spec, grid: Grid, router: Router, size, loops, id_of):
     for line in grid.lines:
         line.extra = 0.0
     # Lanes inside blocks first: they fix each block's geometry, and with it the order of everything along the
@@ -1458,8 +1622,8 @@ def _assemble(spec: Spec, grid: Grid, router: Router, size, loops, id_of) -> Lay
 
     layout = Layout(grid.width, grid.height, nodes, [tuple(b) for b in boxes], wires, {}, loop_paths, start_line,
                     natural)
-    _place_labels_and_tags(spec, layout, grid, loops)
-    return layout
+    failed = _place_labels_and_tags(spec, layout, grid, loops)
+    return layout, runs_by_edge, failed
 
 
 def _slots(items) -> tuple[list, list, list]:
@@ -1582,7 +1746,8 @@ class _Index:
         return found
 
 
-def _place_labels_and_tags(spec: Spec, layout: Layout, grid: Grid, loops: set[str]) -> None:
+def _place_labels_and_tags(spec: Spec, layout: Layout, grid: Grid, loops: set[str]) -> list[Edge]:
+    """Place group labels and transition tags; returns the wires (and loops) whose tag found no clear spot."""
     wires, nodes = layout.wires, layout.nodes
     segments = _Index()
     for edge, points in wires.items():
@@ -1612,6 +1777,12 @@ def _place_labels_and_tags(spec: Spec, layout: Layout, grid: Grid, loops: set[st
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         solid.add(min(xs), min(ys), max(xs), max(ys), ("loop", s))
 
+    # A tag lies wholly inside a module box or wholly outside it, never over a border.
+    for name, x0, y0, x1, y1, _, _ in layout.boxes:
+        for rect in ((x0 - 3, y0 - 3, x1 + 3, y0 + 3), (x0 - 3, y1 - 3, x1 + 3, y1 + 3),
+                     (x0 - 3, y0 - 3, x0 + 3, y1 + 3), (x1 - 3, y0 - 3, x1 + 3, y1 + 3)):
+            solid.add(*rect, ("border", name))
+
     # Group labels: pick the left-most spot not crossed by a wire.
     boxes = []
     for name, x0, y0, x1, y1, _, lines in layout.boxes:
@@ -1633,6 +1804,7 @@ def _place_labels_and_tags(spec: Spec, layout: Layout, grid: Grid, loops: set[st
 
     # Self-loop tags first: they have exactly one sensible position.
     tags: dict[Edge, Point] = {}
+    failed: list[Edge] = []
     taken = _Index()
     for s in loops:
         w, h = spec.tag_size[(s, s)]
@@ -1641,6 +1813,9 @@ def _place_labels_and_tags(spec: Spec, layout: Layout, grid: Grid, loops: set[st
         apex = ((pts[1][0] + pts[2][0]) / 2, top - h / 2 - 1)
         tags[(s, s)] = apex
         taken.add(apex[0] - w / 2, apex[1] - h / 2, apex[0] + w / 2, apex[1] + h / 2, (s, s))
+        if solid.hits(apex[0] - w / 2, apex[1] - h / 2, apex[0] + w / 2, apex[1] + h / 2, ignore=("loop", s)) or \
+                node_hits(apex[0] - w / 2, apex[1] - h / 2, apex[0] + w / 2, apex[1] + h / 2):
+            failed.append((s, s))
 
     order = sorted((e for e in wires), key=lambda e: sum(abs(p[0] - q[0]) + abs(p[1] - q[1]) for p, q in zip(wires[e], wires[e][1:])))
     for edge in order:
@@ -1659,31 +1834,35 @@ def _place_labels_and_tags(spec: Spec, layout: Layout, grid: Grid, loops: set[st
             t = lead + along
             while t <= length - tail - along:
                 cx, cy = p[0] + ux * t, p[1] + uy * t
-                if spec.tag_beside:
-                    for side in (-1, 1):
-                        ox, oy = (0, side * (across + 3)) if horizontal else (side * (across + 3), 0)
-                        candidates.append((travelled + t + 25, cx + ox, cy + oy))
-                else:
-                    candidates.append((travelled + t, cx, cy))
-                    for side in (-1, 1):
-                        ox, oy = (0, side * (across + 3)) if horizontal else (side * (across + 3), 0)
-                        candidates.append((travelled + t + 60, cx + ox, cy + oy))
-                t += 5
+                # A text sits beside its wire, never on it, as near the wire's start as it fits: the gap around
+                # states keeps it clear of other wires, and the source state tells which transition it describes.
+                cost = travelled + t + (0 if horizontal else 8)
+                for side in (-1, 1):
+                    ox, oy = (0, side * (across + 1.5)) if horizontal else (side * (across + 1.5), 0)
+                    candidates.append((cost, cx + ox, cy + oy))
+                t += 4
             travelled += length
         candidates.sort(key=lambda c: c[0])
 
-        def conflicts(cx, cy, strict=True):
+        def conflicts(cx, cy, clear=0.0):
             box = (cx - w / 2 - 1.5, cy - h / 2 - 1.5, cx + w / 2 + 1.5, cy + h / 2 + 1.5)
             count = 0
-            count += 40 * len(taken.hits(*box))
+            # Texts touching each other is worse than being close; a text over a wire is worse than either.
+            count += 40 * len(taken.hits(*box)) + 10 * len(taken.hits(box[0] - TEXT_GAP, box[1] - TEXT_GAP, box[2] + TEXT_GAP, box[3] + TEXT_GAP))
             count += 40 * len(solid.hits(*box)) + 40 * node_hits(*box)
-            count += 8 * len(segments.hits(*box, ignore=edge))
+            # Other wires keep their distance, so the text cannot be taken for theirs.
+            count += 40 * len(segments.hits(box[0] - clear, box[1] - clear, box[2] + clear, box[3] + clear, ignore=edge))
+            if box[0] < 0 or box[1] < 0 or box[2] > layout.width or box[3] > layout.height:
+                count += 4
             return count
 
         chosen = None
-        for _, cx, cy in candidates:
-            if conflicts(cx, cy) == 0:
-                chosen = (cx, cy)
+        for clear in (7.0, 0.0):
+            for _, cx, cy in candidates:
+                if conflicts(cx, cy, clear) == 0:
+                    chosen = (cx, cy)
+                    break
+            if chosen:
                 break
         if chosen is None and candidates:
             chosen = min(((conflicts(cx, cy) + 0.01 * d, (cx, cy)) for d, cx, cy in candidates))[1]
@@ -1691,5 +1870,8 @@ def _place_labels_and_tags(spec: Spec, layout: Layout, grid: Grid, loops: set[st
             p, q = points[0], points[-1]
             chosen = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
         tags[edge] = chosen
+        if conflicts(*chosen):
+            failed.append(edge)
         taken.add(chosen[0] - w / 2, chosen[1] - h / 2, chosen[0] + w / 2, chosen[1] + h / 2, edge)
     layout.tags = tags
+    return failed

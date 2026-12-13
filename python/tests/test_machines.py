@@ -364,5 +364,41 @@ class MachineTests(unittest.TestCase):
         self.assertNotIn('id=legend', view)   # the legend does not leak into the cached layout
 
 
+    def test_transition_texts_keep_clear_of_everything_else(self):
+        for name in ('dense_groups', 'dense_modules', 'dense_grid'):
+            with self.subTest(name):
+                self.check_texts_clear(name)
+
+    def check_texts_clear(self, name):
+        from tm_builder.diagram import _layout, _module_shapes, _prepare, build_view
+        definition, _ = parse_definition((Path(__file__).resolve().parent / f'fixtures/machines/{name}.yaml').read_text())
+        view = build_view(definition)
+        spec = _prepare(definition, 'auto', view)[0]
+        layout = _layout(spec, _module_shapes(definition, 'auto', [m.name for _, m in view.expanded]))
+        overlap = lambda a, b: a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+        boxes = {edge: (x - spec.tag_size[edge][0] / 2, y - spec.tag_size[edge][1] / 2,
+                        x + spec.tag_size[edge][0] / 2, y + spec.tag_size[edge][1] / 2) for edge, (x, y) in layout.tags.items()}
+        self.assertEqual(len(boxes), len(spec.edges))      # every transition is written out, none numbered
+        for edge, box in boxes.items():
+            self.assertGreaterEqual(min(box), 0)
+            self.assertLessEqual(box[2], layout.width)
+            self.assertLessEqual(box[3], layout.height)
+            for state, (x, y, r, _) in layout.nodes.items():
+                near = (max(box[0] - x, 0, x - box[2]) ** 2 + max(box[1] - y, 0, y - box[3]) ** 2) ** 0.5
+                self.assertGreaterEqual(near, r, (edge, state))
+            for name, x0, y0, x1, y1, _, _ in layout.boxes:
+                for side in ((x0 - 2, y0 - 2, x1 + 2, y0 + 2), (x0 - 2, y1 - 2, x1 + 2, y1 + 2),
+                             (x0 - 2, y0 - 2, x0 + 2, y1 + 2), (x1 - 2, y0 - 2, x1 + 2, y1 + 2)):
+                    self.assertFalse(overlap(box, side), (edge, name))
+            for other, points in layout.wires.items():
+                if other != edge:
+                    for p, q in zip(points, points[1:]):
+                        self.assertFalse(overlap(box, (min(p[0], q[0]), min(p[1], q[1]), max(p[0], q[0]), max(p[1], q[1]))),
+                                         (edge, other))
+            for other, rect in boxes.items():
+                if other != edge:
+                    self.assertFalse(overlap(box, rect), (edge, other))
+
+
 if __name__ == '__main__':
     unittest.main()

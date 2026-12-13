@@ -1,0 +1,62 @@
+name: R
+model: nondeterministic
+tapes: 3
+blank: _
+input_alphabet: [a, b]
+tape_alphabet: [a, b, c, x, _]
+states: [q0, q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, accept, reject]
+start: q0
+accept: [accept]
+reject: [reject]
+groups:
+  G0: [q0, q1, q2, q3, q4, q5, q6]
+  G1: [q7, q8, q9, q10, q11, q12, q13]
+transitions:
+  - {from: q0, tapes: [[c, b, S], [_, a, L], [a, a, R]], to: q0}
+  - {from: q0, tapes: [[x, b, L], [b, b, R], [x, c, L]], to: q3}
+  - {from: q0, tapes: [[x, x, L], [b, b, L], [a, a, L]], to: q3}
+  - {from: q0, tapes: [[b, _, S], [b, b, L], [b, b, R]], to: reject}
+  - {from: q1, tapes: [[a, c, L], [c, c, R], [x, _, S]], to: q0}
+  - {from: q1, tapes: [[a, c, R], [_, c, L], [c, x, R]], to: q2}
+  - {from: q1, tapes: [[b, a, S], [a, c, R], [c, a, S]], to: q1}
+  - {from: q1, tapes: [[x, x, L], [c, b, S], [x, b, L]], to: reject}
+  - {from: q2, tapes: [[x, c, R], [c, a, S], [_, c, R]], to: q5}
+  - {from: q2, tapes: [[a, _, R], [x, b, R], [a, c, S]], to: q5}
+  - {from: q2, tapes: [[_, b, L], [a, b, S], [c, c, R]], to: q3}
+  - {from: q3, tapes: [[a, a, L], [a, _, R], [_, c, R]], to: q5}
+  - {from: q3, tapes: [[x, a, R], [b, c, L], [a, b, S]], to: q3}
+  - {from: q3, tapes: [[_, c, L], [b, a, R], [x, c, L]], to: q5}
+  - {from: q4, tapes: [[_, c, R], [b, c, R], [_, x, R]], to: q6}
+  - {from: q4, tapes: [[b, _, L], [a, x, R], [x, b, L]], to: q4}
+  - {from: q4, tapes: [[x, _, R], [c, a, R], [_, _, S]], to: q4}
+  - {from: q4, tapes: [[a, x, R], [c, c, R], [c, b, S]], to: q5}
+  - {from: q4, tapes: [[a, c, S], [x, c, R], [_, c, S]], to: q4}
+  - {from: q5, tapes: [[c, c, L], [c, x, R], [c, c, S]], to: q7}
+  - {from: q5, tapes: [[b, x, R], [_, a, S], [b, x, L]], to: q6}
+  - {from: q5, tapes: [[_, c, S], [_, _, S], [_, c, S]], to: q7}
+  - {from: q5, tapes: [[a, b, L], [b, b, S], [b, a, R]], to: q8}
+  - {from: q6, tapes: [[b, x, L], [a, _, L], [b, x, R]], to: q5}
+  - {from: q6, tapes: [[c, b, S], [x, c, L], [_, c, R]], to: q5}
+  - {from: q6, tapes: [[c, c, L], [x, _, S], [a, c, L]], to: q9}
+  - {from: q7, tapes: [[_, c, R], [_, b, R], [c, x, S]], to: q7}
+  - {from: q7, tapes: [[_, x, S], [c, x, L], [x, b, S]], to: q10}
+  - {from: q7, tapes: [[a, _, S], [c, _, L], [a, c, S]], to: q8}
+  - {from: q7, tapes: [[_, x, R], [x, x, S], [x, x, R]], to: q6}
+  - {from: q8, tapes: [[_, x, R], [_, x, L], [c, c, R]], to: q9}
+  - {from: q8, tapes: [[x, _, R], [c, b, R], [b, a, L]], to: q6}
+  - {from: q8, tapes: [[x, b, R], [a, a, L], [x, x, R]], to: q9}
+  - {from: q9, tapes: [[c, _, S], [c, _, S], [x, a, L]], to: q11}
+  - {from: q9, tapes: [[b, _, R], [c, _, L], [c, x, R]], to: q10}
+  - {from: q9, tapes: [[c, _, R], [_, a, S], [b, _, L]], to: q10}
+  - {from: q10, tapes: [[x, x, R], [x, x, S], [_, b, R]], to: q12}
+  - {from: q10, tapes: [[x, x, S], [a, c, S], [c, x, R]], to: q10}
+  - {from: q11, tapes: [[b, c, S], [x, b, R], [_, _, S]], to: q11}
+  - {from: q11, tapes: [[a, a, S], [a, a, R], [b, x, L]], to: q9}
+  - {from: q11, tapes: [[x, b, S], [x, a, S], [a, b, R]], to: q9}
+  - {from: q12, tapes: [[b, a, S], [b, b, L], [_, _, L]], to: q11}
+  - {from: q12, tapes: [[x, a, S], [a, x, S], [c, b, L]], to: reject}
+  - {from: q12, tapes: [[_, a, L], [x, c, L], [x, _, S]], to: q13}
+  - {from: q12, tapes: [[_, c, L], [c, _, L], [_, c, R]], to: q11}
+  - {from: q13, tapes: [[b, b, S], [c, a, S], [x, c, L]], to: q12}
+  - {from: q13, tapes: [[_, _, S], [a, x, L], [a, x, R]], to: q13}
+  - {from: q13, tapes: [[x, a, S], [c, x, L], [a, b, R]], to: q13}
