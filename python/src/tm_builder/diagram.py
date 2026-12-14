@@ -134,8 +134,7 @@ def _wrap(text: str, limit: float = 150.0) -> list[str]:
 def _link_text(view: View, definition: MachineDefinition, lines, pair, pairs_in) -> list[str]:
     if len(pairs_in) == 1 and not (pair[0].startswith("module:") or pair[1].startswith("module:")):
         return lines[pairs_in[0]]
-    shown = [f"{a} → {b}" for a, b in pairs_in[:10]]
-    return shown + ([f"+{len(pairs_in) - 10} more"] if len(pairs_in) > 10 else [])
+    return [f"{a} → {b}" for a, b in pairs_in]
 
 
 # Recent routings and layouts. Placing a large machine takes seconds, and most requests repeat one:
