@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {frameAt, frameCount, indexTrace} from '../src/lib/timeline';
-import {advancePlayback, initialPlayback} from '../src/lib/playback';
+import {advanceBy, advancePlayback, initialPlayback} from '../src/lib/playback';
 import type {Trace} from '../src/lib/types';
 
 test('compact history preserves negative addresses, erasure, untouched cells, and arbitrary seeking', () => {
@@ -33,6 +33,9 @@ test('compact history preserves negative addresses, erasure, untouched cells, an
   assert.equal(frameAt(trace, -1), undefined);
   assert.equal(frameAt(trace, 5), undefined);
   assert.equal(advancePlayback({...initialPlayback, phase: 3}, trace, 'left', '').breakpoint, true);
+  const playing = {...initialPlayback, playing: true};
+  assert.equal(advanceBy(playing, trace, 100, '', '').position, 4);
+  assert.equal(advanceBy(playing, trace, 100, '', '', new Set([2])).position, 2);
 });
 
 test('a million steps remain seekable without a million frame objects', () => {

@@ -108,6 +108,57 @@ class InputTests(unittest.TestCase):
             with self.subTest(model=model), self.assertRaisesRegex(ValueError, 'not both'):
                 simulate(self.definition.model_copy(update={'model': model}), ['abba', ''], setup=setup)
 
+    def test_checkpoints_resolve_to_steps_in_every_trace_mode(self):
+        setup = parse_inputs("""tapes: [{contents: abba}]
+checkpoints:
+  - {name: Start, step: 0}
+  - {name: Middle, step: 2}
+  - {name: Past the end, step: 6}
+  - {name: Entry, state: copy}
+  - {name: Halted, state: accept}
+  - {name: Second visit, state: accept, visit: 2}
+""", self.definition)
+        self.assertEqual([c.name for c in setup.checkpoints][:2], ['Start', 'Middle'])
+        expected = [('Start', 0), ('Middle', 2), ('Past the end', None), ('Entry', 0), ('Halted', 5), ('Second visit', None)]
+        for compact in (False, True):
+            with self.subTest(compact=compact):
+                result = simulate(self.definition, setup=setup, compact=compact)
+                self.assertEqual([(c['name'], c['step']) for c in result['checkpoints']], expected)
+        capped = simulate(self.definition, setup=setup, max_steps=3)
+        self.assertEqual([c['step'] for c in capped['checkpoints']][2:5], [None, 0, None])
+
+    def test_state_checkpoint_counts_entries_not_self_loops(self):
+        definition, _ = parse_definition((ROOT / 'tests/fixtures/machines/nondeterministic_contains_one.yaml').read_text())
+        setup = parse_inputs('tapes: [{contents: "001"}]\ncheckpoints:\n'
+                             '  - {name: Scan, state: ' + definition.start + '}\n'
+                             '  - {name: Found, state: ' + definition.accept[0] + '}\n', definition)
+        result = simulate(definition, setup=setup)
+        self.assertEqual(result['status'], 'ACCEPT')
+        scan, found = result['checkpoints']
+        self.assertEqual(scan['step'], 0)
+        self.assertEqual(found['step'], result['configuration']['step'])
+        self.assertEqual(result['frames'][found['step']]['state'], definition.accept[0])
+
+    def test_checkpoints_default_to_none_and_validate(self):
+        self.assertEqual(simulate(self.definition, setup=parse_inputs('tapes: []'))['checkpoints'], [])
+        self.assertEqual(simulate(self.definition, ['abba', ''])['checkpoints'], [])
+        cases = [
+            ('checkpoints: [{name: A}]', 'exactly one of step or state'),
+            ('checkpoints: [{name: A, step: 1, state: copy}]', 'exactly one of step or state'),
+            ('checkpoints: [{name: A, step: 1, visit: 2}]', 'visit only applies'),
+            ('checkpoints: [{name: A, step: -1}]', 'greater than or equal to 0'),
+            ('checkpoints: [{name: "", step: 1}]', 'at least 1 character'),
+            ('checkpoints: [{name: A, state: copy, visit: 0}]', 'greater than or equal to 1'),
+            ('checkpoints: [{name: A, state: nowhere}]', 'not a machine state'),
+            ('checkpoints: [{name: A, step: 1, typo: 1}]', 'Extra inputs'),
+        ]
+        for checkpoints, message in cases:
+            with self.subTest(checkpoints=checkpoints):
+                with self.assertRaises(DefinitionError) as caught:
+                    parse_inputs('tapes: []\n' + checkpoints, self.definition)
+                self.assertIn(message, str(caught.exception))
+                self.assertGreaterEqual(caught.exception.diagnostics[0].line, 2)
+
     def test_cli_import_and_error_exit(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'inputs.yaml'

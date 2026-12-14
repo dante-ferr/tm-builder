@@ -24,7 +24,15 @@ tapes:
   - contents: "abba"
     origin: 0
     head: 0
+checkpoints:
+  - {name: Halfway, step: 2}
+  - {name: Done, state: accept}
 ```
+
+Optional `checkpoints` name points the viewer can jump to. Each has a `name` and
+exactly one of `step` (0 is the initial configuration) or `state`, the first
+entry into that state from a different one (or the start). Add `visit: 2` for the
+second entry, and so on. A checkpoint the run never reaches is shown disabled.
 
 ## Examples
 
@@ -37,7 +45,7 @@ existing files in place.
 | [single_tape](../../../data/examples/machines/single_tape.yaml) | Grouped rules, quoted symbols, rejection | [binary](../../../data/examples/inputs/binary.yaml) |
 | [nondeterministic_contains_one](../../../data/examples/machines/nondeterministic_contains_one.yaml) | Nondeterministic rules | [binary](../../../data/examples/inputs/binary.yaml) |
 | [halt](../../../data/examples/machines/halt.yaml) | Custom blank and terminal states | — |
-| [binary_counter](../../../data/examples/machines/binary_counter.yaml) | Exponential binary counting and long traces | [8,190 steps](../../../data/examples/inputs/binary_counter.yaml), [1,000,000 steps](../../../data/examples/inputs/binary_counter_million.yaml) |
+| [binary_counter](../../../data/examples/machines/binary_counter.yaml) | Exponential binary counting and long traces | [8,190 steps with checkpoints](../../../data/examples/inputs/binary_counter.yaml), [1,000,000 steps](../../../data/examples/inputs/binary_counter_million.yaml) |
 | [state_groups](../../../data/examples/machines/state_groups.yaml) | Optional state groups | — |
 
 Selecting the binary counter in the viewer loads the million-step input. Allow

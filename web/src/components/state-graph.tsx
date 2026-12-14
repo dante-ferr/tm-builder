@@ -105,10 +105,13 @@ export function StateGraph({machine, playback: p, onState, onEdge, onGroup, sele
     const follow = () => navigation.current?.follow(node);
     if (transition.current) transition.current.atEnd(follow); else follow();
   }, [svg, graphMachine, p.frame, p.rule]);
+  // Following starts with playback or a chosen moment, not merely by loading a trace.
+  // It stays one boolean so that seeking again keeps the zoom the user set.
+  const following = p.follow && Boolean(p.playing || p.position || p.sought);
   useEffect(() => {
-    if (p.playing && p.follow) navigation.current?.startFollowing(svg?.querySelector<SVGGraphicsElement>('.active-state') || null);
+    if (following) navigation.current?.startFollowing(svg?.querySelector<SVGGraphicsElement>('.active-state') || null);
     else navigation.current?.stopFollowing();
-  }, [p.playing, p.follow, svg]);
+  }, [following, svg]);
   useEffect(() => {
     if (!svg || !graphMachine) return;
     const controller = new AbortController();

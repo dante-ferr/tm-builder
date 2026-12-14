@@ -126,42 +126,57 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -1px; margin-bottom: 9px
 .trace-badge { font-size: 9px; color: var(--muted); background: var(--surface-soft); border: 1px solid var(--line); border-radius: 4px; padding: 4px 7px; white-space: nowrap; }
 .trace-badge.accept { color: var(--accent); background: var(--accent-soft); }
 .trace-badge.reject { color: var(--reject); }
-.playback-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 13px 18px 6px; }
+.playback-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 5px 14px; }
+.speed-control input[type="range"] { width: 90px; padding: 0; cursor: pointer; }
+.speed-control input[type="text"] { width: 48px; padding: 4px 6px; font-size: 11px; text-align: center; }
+.step-counter { font: 12px ui-monospace, monospace; white-space: nowrap; }
+.step-counter > span { color: var(--muted); }
+.timeline { flex: 1; min-width: 140px; }
+.timeline input { margin: 0; width: 100%; padding: 0; height: 12px; cursor: pointer; }
+.checkpoints { padding: 0 14px 5px; }
+.checkpoints ol { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.checkpoints button { min-height: 24px; gap: 5px; padding: 2px 8px; font-size: 11px; }
+.checkpoints button > span { color: var(--muted); font: 9px ui-monospace, monospace; }
+.checkpoints button[aria-current="step"], .checkpoints button[aria-current="step"]:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.checkpoints button[aria-current="step"] > span { color: var(--on-accent); }
+.debugger-output { background: var(--surface-soft); border-top: 1px solid var(--line); padding: 5px 14px 6px; }
 .transport { display: flex; align-items: center; gap: 6px; }
 .play-button { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--brand-border); min-height: 30px; min-width: 77px; padding: 6px 11px; font-size: 11px; }
 .speed-control { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--muted); font-size: 10px; }
 .speed-control label { display: flex; flex-direction: row; align-items: center; gap: 7px; }
-.speed-control input[type="range"] { width: 112px; padding: 0; cursor: pointer; }
-.speed-control input[type="text"] { width: 132px; padding: 6px 8px; font-size: 10px; }
-.step-counter { margin-left: auto; font: 10px ui-monospace, monospace; white-space: nowrap; }
-.step-counter > span { color: var(--muted); }
-.timeline { padding: 6px 18px 10px; }
-.timeline input { margin: 0; width: 100%; padding: 0; height: 12px; cursor: pointer; }
-.debugger-output { background: var(--surface-soft); border-top: 1px solid var(--line); padding: 14px 18px; max-height: 255px; overflow: auto; }
-#execution { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 11px; line-height: 1.6; min-height: 20px; }
+#execution { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 11px; line-height: 1.4; min-height: 22px; }
 .state-label { font-size: 8px; letter-spacing: 1px; color: var(--muted); }
-#execution strong { font: 11px ui-monospace, monospace; color: var(--accent); background: var(--accent-soft); padding: 3px 7px; border-radius: 4px; }
+#execution strong { font: 600 15px ui-monospace, monospace; color: var(--accent); background: var(--accent-soft); padding: 1px 8px; border-radius: 4px; }
+.rule-summary { color: var(--muted); font: 11px ui-monospace, monospace; }
 .phase-label { font-size: 10px; color: var(--accent); }
 .stop-reason { color: var(--muted); font-size: 10px; margin-left: auto; }
 .muted { color: var(--muted); }
-.trace-note { color: var(--muted); font-size: 10px; line-height: 1.6; margin: 8px 0 0; }
-.tape { margin-top: 13px; }
-.tape-label { display: flex; align-items: center; gap: 12px; font: 8px ui-monospace, monospace; color: var(--muted); margin-bottom: 7px; letter-spacing: .6px; }
+.trace-note { color: var(--muted); font-size: 10px; line-height: 1.4; margin: 3px 0 0; }
+/* One row per tape: label, cells filling the width around the head, then the applied read/write/move. */
+.tapes { --cell-width: 42px; --cell-height: 44px; --cell-font: 18px; display: grid; gap: 7px; margin-top: 5px; }
+.tapes.is-dense { --cell-width: 38px; --cell-height: 29px; --cell-font: 16px; gap: 2px; margin-top: 3px; }
+.tape { display: grid; grid-template-columns: 62px minmax(0, 1fr) 62px; align-items: center; gap: 8px; }
+.tape-label { display: flex; align-items: baseline; justify-content: flex-end; gap: 5px; font: 600 13px ui-monospace, monospace; white-space: nowrap; }
+.tape-label small { font: 8px ui-monospace, monospace; color: var(--muted); }
 .tape-label b { font-weight: 400; color: var(--text); }
-.tape-window { overflow-x: auto; padding-bottom: 5px; }
-.cells { display: flex; width: max-content; }
-.cell { width: 38px; flex-shrink: 0; text-align: center; background: var(--surface); border: 1px solid var(--line); padding: 7px 2px 5px; font: 14px ui-monospace, monospace; transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease; }
+.tape-window { overflow: hidden; }
+.cells { display: flex; }
+.cell { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; flex: 1 1 0; min-width: 0; height: var(--cell-height); background: var(--surface); border: 1px solid var(--line); font: var(--cell-font)/1.05 ui-monospace, monospace; transition: background-color .16s ease, border-color .16s ease, color .16s ease; }
 .cell + .cell { margin-left: -1px; }
-.cell small { display: block; font: 8px ui-monospace, monospace; color: var(--muted); margin-top: 7px; }
-.cell.head { position: relative; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 2px var(--accent); }
+.cell small { font: 7px/1 ui-monospace, monospace; color: var(--muted); }
+.cell.head { position: relative; border: 2px solid var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 700; }
+.cell.head small { color: var(--on-accent); }
 .cell.written { background: var(--written-fill); color: var(--written-text); }
-.rule-details { font: 10px/1.7 ui-monospace, monospace; color: var(--muted); white-space: pre-wrap; margin: 9px 0 0; }
-.breakpoints { border-top: 1px solid var(--line); padding: 11px 18px; }
+.cell.written small { color: var(--written-text); }
+.tape-action { font: 12px ui-monospace, monospace; color: var(--muted); white-space: nowrap; }
+.tape-action i { font-style: normal; margin: 0 2px; opacity: .6; }
+.tape-action b { color: var(--text); margin-left: 2px; }
+.breakpoints { border-top: 1px solid var(--line); padding: 3px 14px; }
 .breakpoints summary { color: var(--muted); font-size: 10px; cursor: pointer; }
 .breakpoints summary > span { float: right; font-size: 9px; }
-.breakpoints > div { display: flex; gap: 14px; padding-top: 15px; }
-.breakpoints label { width: 160px; font-size: 10px; }
-.breakpoints input { width: 100%; font-size: 11px; padding: 7px 9px; }
+.breakpoints > div { display: flex; gap: 14px; padding: 8px 0 4px; }
+.breakpoints label { width: 160px; font-size: 10px; gap: 4px; }
+.breakpoints input { width: 100%; font-size: 11px; padding: 5px 8px; }
 .workspace-footer { display: flex; justify-content: space-between; align-items: center; gap: 15px; font-size: 9px; color: var(--muted); padding: 6px 16px; line-height: 1.5; border-top: 1px solid var(--line); background: var(--page); }
 .workspace-footer code { font-size: 9px; margin-left: 5px; }
 .footer-divider { margin: 0 10px; color: var(--subtle-ink); }
@@ -223,7 +238,6 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -1px; margin-bottom: 9px
   .transport { gap: 2px; } .play-button { min-width: 66px; }
   .speed-control { gap: 5px; } .speed-control > label:first-child > span { display: none; }
   .speed-control input[type="range"] { width: 76px; }
-  .speed-control input[type="text"] { width: 112px; }
   .step-counter { font-size: 9px; }
   .stop-reason { width: 100%; }
   .breakpoints > div { gap: 12px; }
@@ -285,12 +299,13 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -1px; margin-bottom: 9px
 .inline-settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .inline-settings-grid > label:first-child, .inline-settings-grid > label:nth-child(2) { grid-column: span 2; }
 .playback-dock { flex-shrink: 0; margin: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: var(--surface); overflow: hidden; position: sticky; bottom: 0; z-index: 5; }
-.playback-dock-toggle { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 46px; gap: 10px; padding: 10px 16px; border: 0; border-radius: 0; background: var(--surface); text-align: left; }
+.playback-dock-toggle { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 34px; gap: 10px; padding: 3px 14px; border: 0; border-radius: 0; background: var(--surface); text-align: left; }
 .playback-dock-toggle h2 { font-size: 12px; margin: 0; }
 .dock-summary { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 10px; }
-.playback-dock-body { max-height: min(38dvh, 340px); overflow: auto; border-top: 1px solid var(--line); }
-.playback-dock-body .debugger-output { max-height: none; }
+.playback-dock-body { max-height: min(60dvh, 560px); overflow: auto; border-top: 1px solid var(--line); }
 @media (min-width: 900px) {
+  /* The dock takes what its tapes need and leaves the graph at least 190px. */
+  .playback-dock-body { max-height: calc(100dvh - 250px); }
   .workspace-content { overflow: hidden; }
   .workspace-content > .graph-panel { min-height: 200px; }
   .graph-stage { min-height: 0; }
@@ -324,3 +339,8 @@ h1 { font-size: 26px; font-weight: 600; letter-spacing: -1px; margin-bottom: 9px
 #graph .cluster.collapsible { cursor: zoom-out; }
 .text-button { height: 28px; padding: 0 9px; border: 1px solid var(--line, #d1d5db); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
 .text-button[aria-pressed="true"] { border-color: var(--accent, #2563eb); color: var(--accent, #2563eb); }
+
+@media (min-width: 900px) and (min-height: 1000px) {
+  .tapes.is-dense { --cell-width: 44px; --cell-height: 38px; --cell-font: 20px; gap: 3px; }
+  .checkpoints button { min-height: 28px; font-size: 12px; }
+}

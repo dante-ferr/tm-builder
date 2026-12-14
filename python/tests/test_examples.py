@@ -58,6 +58,7 @@ class ExampleTests(unittest.TestCase):
         setup = self.setup('binary_counter.yaml', definition)
         result = simulate(definition, setup=setup, max_steps=10000)
         self.assertEqual(result['status'], 'ACCEPT')
+        self.assertEqual([c['step'] for c in result['checkpoints']], [12, 14, 4095, 8190])
         self.assertEqual(result['configuration']['step'], 8190)
         self.assertEqual(len(result['frames']), 8191)
         self.assertEqual([frame['step'] for frame in result['frames']], list(range(8191)))

@@ -22,6 +22,41 @@ def _reason(status, nondeterministic=False):
             "RUNNING": "Execution stopped at the step or configuration limit."}[status]
 
 
+class _Checkpoints:
+    """Resolve setup checkpoints to step numbers while a run is recorded.
+
+    A state criterion fires when the machine enters the state from a different
+    state (or starts in it), so a self-loop does not count as a new visit.
+    """
+
+    def __init__(self, setup):
+        self.items = list(setup.checkpoints) if setup is not None else []
+        self.steps = [None] * len(self.items)
+        self.visits = {}
+
+    def enter(self, step, state):
+        if not any(item.state == state for item in self.items):
+            return
+        count = self.visits[state] = self.visits.get(state, 0) + 1
+        for index, item in enumerate(self.items):
+            if item.state == state and item.visit == count:
+                self.steps[index] = step
+
+    def scan(self, frames):
+        previous = None
+        for frame in frames:
+            if frame["state"] != previous:
+                self.enter(frame["step"], frame["state"])
+            previous = frame["state"]
+
+    def result(self, last_step):
+        """One entry per checkpoint; step is None when the run never reaches it."""
+        return [{"name": item.name,
+                 "step": (item.step if item.step is not None and item.step <= last_step else None)
+                 if item.state is None else self.steps[index]}
+                for index, item in enumerate(self.items)]
+
+
 def simulate(definition: MachineDefinition, inputs=None, max_steps=1000, *, setup=None, compact=False):
     if type(max_steps) is not int or not 1 <= max_steps <= MAX_STEPS:
         raise ValueError(f"max_steps must be an integer between 1 and {MAX_STEPS}.")
@@ -29,7 +64,7 @@ def simulate(definition: MachineDefinition, inputs=None, max_steps=1000, *, setu
         return _simulate_nondeterministic(definition, inputs, max_steps, setup=setup)
     machine = definition.create_machine(inputs, setup=setup)
     if compact or max_steps > SNAPSHOT_LIMIT:
-        return _simulate_recording(definition, machine, max_steps)
+        return _simulate_recording(definition, machine, max_steps, setup)
     rules = {(transition.source, tuple(action[0] for action in transition.tapes)): (index, transition)
              for index, transition in enumerate(definition.transitions)}
 
@@ -42,9 +77,12 @@ def simulate(definition: MachineDefinition, inputs=None, max_steps=1000, *, setu
         return {"state": machine.current_state, "step": machine.step_count, "tapes": tapes}
 
     frames = [snapshot()]
+    checkpoints = _Checkpoints(setup)
+    checkpoints.enter(0, machine.current_state)
     status = "ACCEPT" if machine.current_state in machine.accept_states else (
         "REJECT" if machine.current_state in machine.reject_states else "RUNNING")
     while status == "RUNNING" and machine.step_count < max_steps:
+        previous = machine.current_state
         selected = rules.get((machine.current_state, tuple(tape.read() for tape in machine.tapes)))
         before = machine.step_count
         status = machine.step()
@@ -52,11 +90,14 @@ def simulate(definition: MachineDefinition, inputs=None, max_steps=1000, *, setu
             frame = snapshot()
             frame["transition"] = _rule(selected[1], selected[0])
             frames.append(frame)
+            if machine.current_state != previous:
+                checkpoints.enter(machine.step_count, machine.current_state)
     return {"status": status, "reason": _reason(status), "frames": frames,
+            "checkpoints": checkpoints.result(machine.step_count),
             "configuration": machine.get_configuration()}
 
 
-def _simulate_recording(definition, machine, max_steps):
+def _simulate_recording(definition, machine, max_steps, setup=None):
     """Store rule indices instead of millions of duplicate tape windows.
 
     Initial tape contents and the rule applied at every step reproduce the exact
@@ -70,16 +111,28 @@ def _simulate_recording(definition, machine, max_steps):
     }
     rules = {(rule.source, tuple(action[0] for action in rule.tapes)): index
              for index, rule in enumerate(definition.transitions)}
+    checkpoints = _Checkpoints(setup)
+    checkpoints.enter(0, machine.current_state)
     status = 'ACCEPT' if machine.current_state in machine.accept_states else (
         'REJECT' if machine.current_state in machine.reject_states else 'RUNNING')
     while status == 'RUNNING' and machine.step_count < max_steps:
         index = rules.get((machine.current_state, tuple(tape.read() for tape in machine.tapes)))
+        previous = machine.current_state
         before = machine.step_count
         status = machine.step()
         if machine.step_count != before:
             recording['steps'].append(index)
+            if machine.current_state != previous:
+                checkpoints.enter(machine.step_count, machine.current_state)
     return {'status': status, 'reason': _reason(status), 'frames': [],
-            'recording': recording, 'configuration': machine.get_configuration()}
+            'recording': recording, 'checkpoints': checkpoints.result(machine.step_count),
+            'configuration': machine.get_configuration()}
+
+
+def _path_checkpoints(setup, path):
+    checkpoints = _Checkpoints(setup)
+    checkpoints.scan(path)
+    return checkpoints.result(path[-1]["step"])
 
 
 def _simulate_nondeterministic(definition, inputs, max_steps, max_configurations=10000, *, setup=None):
@@ -133,7 +186,8 @@ def _simulate_nondeterministic(definition, inputs, max_steps, max_configurations
             last = path[-1]
             configuration = {"state": last["state"], "step": last["step"],
                              "tapes": [str(tape) for tape in current_tapes]}
-            return {"status": "ACCEPT", "reason": _reason("ACCEPT", True), "frames": path, "configuration": configuration}
+            return {"status": "ACCEPT", "reason": _reason("ACCEPT", True), "frames": path,
+                    "checkpoints": _path_checkpoints(setup, path), "configuration": configuration}
         if state in definition.reject:
             continue
 
@@ -173,5 +227,6 @@ def _simulate_nondeterministic(definition, inputs, max_steps, max_configurations
     status = "REJECT" if exhausted else "RUNNING"
     configuration = {"state": chosen_leaf["state"], "step": chosen_leaf["step"],
                      "tapes": [str(tape) for tape in chosen_leaf["tapes"]]}
-    return {"status": status, "reason": _reason(status, True),
-            "frames": path_to(leaf), "configuration": configuration}
+    path = path_to(leaf)
+    return {"status": status, "reason": _reason(status, True), "frames": path,
+            "checkpoints": _path_checkpoints(setup, path), "configuration": configuration}

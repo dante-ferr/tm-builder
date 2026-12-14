@@ -1,3 +1,10 @@
 # Eleven bits count from 0 through 2047. Add a zero to roughly double the work.
 tapes:
   - contents: "00000000000"
+# Optional named stopping points; the viewer lists them and jumps straight to one.
+# Give step or state. State means the first entry into it; visit picks a later one.
+checkpoints:
+  - {name: First carry, state: increment}
+  - {name: Second carry, state: increment, visit: 2}
+  - {name: Halfway, step: 4095}
+  - {name: Overflow, state: accept}

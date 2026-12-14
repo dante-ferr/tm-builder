@@ -63,8 +63,9 @@ populate the setup editor.
 
 Graph controls support wheel zoom, middle mouse dragging, focused WASD/arrow
 panning, Fit view, expansion (Escape to close), and SVG download. Follow active
-state starts at `FOLLOW_ZOOM` while playing. Panning or Fit turns following off;
-pause, seeking, breakpoints, and the end of playback stop camera movement.
+state starts at `FOLLOW_ZOOM` on the first play or seek and then tracks every
+change of step, including timeline, checkpoint, and step-button jumps, playing or
+paused. Panning or Fit turns following off.
 
 Export table supports CSV, PNG, and LaTeX, readable/formal styles, language,
 layout, and DPI. An independent imported machine can be exported without changing
@@ -101,6 +102,12 @@ connected rules and the state from its group, and requires choosing another star
 state first. Settings supports model, name,
 alphabets, blank, and tape count; tape count changes resize rule actions and any
 embedded inputs. Invalid combinations leave the YAML untouched.
+
+Setup files may list `checkpoints`. The API resolves each to a step while it
+records the run (`checkpoints` in the response, with a null step when unreached),
+and playback jumps by seeking the recorded timeline. The dock grows to fit one row
+per tape, leaving the graph at least its minimum height. Applying the starting
+tapes editor keeps the setup's `checkpoints` block.
 
 Playback and debugger is a collapsible bar at the bottom of the workspace. It
 starts collapsed, opens when a new trace arrives, and tucks away when graph editing

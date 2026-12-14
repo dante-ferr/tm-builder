@@ -40,15 +40,16 @@ export function indexTrace(trace: Trace): Trace {
   return {...trace, recording: {...recording, steps}, timeline: {heads, cells}};
 }
 
-export function frameAt(trace: Trace, position: number): Frame | undefined {
+/** `radius` is how many cells are read on each side of every head. */
+export function frameAt(trace: Trace, position: number, radius = 8): Frame | undefined {
   if (!trace.recording) return trace.frames[position];
   if (!trace.timeline || position < 0 || position >= frameCount(trace)) return undefined;
   const {blank} = trace.recording;
   return {
     step: position, state: stateAt(trace, position)!, transition: transitionAt(trace, position),
     tapes: trace.timeline.heads.map((heads, tape) => {
-      const head = heads[position], left = head - 8;
-      return {head, left, cells: Array.from({length: 17}, (_, offset) => {
+      const head = heads[position], left = head - radius;
+      return {head, left, cells: Array.from({length: 2 * radius + 1}, (_, offset) => {
         const history = trace.timeline!.cells[tape].get(left + offset);
         if (!history) return blank;
         let lo = 0, hi = history.steps.length;

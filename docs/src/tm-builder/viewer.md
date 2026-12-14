@@ -30,8 +30,18 @@ covers the current machine's latest 50 edits during the server session.
 
 Playback and debugger controls expand from the bottom bar when you load a
 trace. Collapse them to give the graph more room. Execution runs on a background
-request thread. Browser workers load and index long traces. Set playback speed
-with the slider or the numeric field, then seek through the recorded timeline.
+request thread. Browser workers load and index long traces. Set playback speed,
+from 1 to 1000 steps per second, with the slider or the numeric field, then seek through the recorded timeline.
+
+Each tape takes one row: its number and head position, the cells around the
+head, and the applied rule's `read → write, move`. The row shows as many cells
+as fit the panel's width. Nondeterministic traces keep 17 cells, stretched to
+fill it.
+
+A setup with `checkpoints` ([format](machines.md#inputs)) adds a button per
+checkpoint. Click one to jump there without playing the steps in between, forward
+or back. **[** and **]** jump to the previous and next checkpoint. **Pause at
+checkpoints** stops playback on arrival at each one.
 
 The UI benchmarks this computer when the server starts being used and estimates
 a default step budget of roughly five seconds. The step limit is editable, up

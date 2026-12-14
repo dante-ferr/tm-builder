@@ -31,6 +31,8 @@ export interface Library {machines: LibraryEntry[]; inputs: LibraryEntry[]; host
 export interface MachineSource {filename: string; source?: string}
 export interface Transition {index: number; source: string; to: string; tapes: [string, string, 'L' | 'R' | 'S'][]}
 export interface Tape {head: number; left: number; cells: string[]}
+/** A named stopping point from the setup file; step is null when the run never reaches it. */
+export interface Checkpoint {name: string; step: number | null}
 export interface Frame {state: string; step: number; tapes: Tape[]; transition?: Transition}
 export interface Recording {
   blank: string; start: string;
@@ -52,6 +54,7 @@ export interface Trace {
   status: 'ACCEPT' | 'REJECT' | 'HALT' | 'RUNNING';
   reason: string;
   frames: Frame[];
+  checkpoints?: Checkpoint[];
   recording?: Recording;
   timeline?: TimelineIndex;
 }

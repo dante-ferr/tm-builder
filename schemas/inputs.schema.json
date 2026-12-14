@@ -1,5 +1,56 @@
 {
   "$defs": {
+    "Checkpoint": {
+      "additionalProperties": false,
+      "description": "A named point of an execution that the viewer can jump to (for example a phase start).",
+      "properties": {
+        "name": {
+          "description": "Label shown in the viewer.",
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "step": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Stop after this many steps (0 is the initial configuration).",
+          "title": "Step"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Stop at the first time the machine enters this state.",
+          "title": "State"
+        },
+        "visit": {
+          "default": 1,
+          "description": "With state: stop at the n-th entry instead of the first.",
+          "minimum": 1,
+          "title": "Visit",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Checkpoint",
+      "type": "object"
+    },
     "TapeSetup": {
       "additionalProperties": false,
       "properties": {
@@ -36,6 +87,14 @@
         "$ref": "#/$defs/TapeSetup"
       },
       "title": "Tapes",
+      "type": "array"
+    },
+    "checkpoints": {
+      "description": "Optional named stopping points, in any order.",
+      "items": {
+        "$ref": "#/$defs/Checkpoint"
+      },
+      "title": "Checkpoints",
       "type": "array"
     }
   },
