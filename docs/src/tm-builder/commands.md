@@ -62,8 +62,23 @@ user workspace. The viewer instead opens the picker.
 
 | Command | Effect |
 | --- | --- |
-| `make graph` | Export the selected machine as SVG. Set `OUTPUT=...` to choose the destination. |
+| `make graph` | Export the selected machine diagram as SVG, PNG, or DOT, chosen by the `OUTPUT=...` extension. |
 | `make table` | Export a transition table. |
+
+High-resolution PNG diagrams come from the same command:
+
+```bash
+make graph MACHINE=copy.yaml OUTPUT=output/copy.png ARGS="--dpi 400"
+tm-builder graph copy.yaml --output output/copy.png --transparent
+tm-builder graph copy.yaml --split --format png --output output/copy-modules
+```
+
+`--dpi` accepts 72–1200 (default 300; 72 is one pixel per point). The background is
+white unless `--transparent` is set. `--split` writes an overview plus one image per
+module; `--format` picks svg, png, or dot for it. PNG export needs `rsvg-convert`
+(librsvg) or Inkscape; without them it falls back to `sharp` from the web
+dependencies. Diagrams that would exceed 32000 px on a side are refused with the
+highest DPI that fits.
 
 `make table` accepts `FORMAT=csv|image|tex`, `STYLE=readable|formal`,
 `LANGUAGE=english|portuguese`, `LAYOUT=split|long`, `DPI=72..600`, and `OUTPUT=...`.

@@ -19,7 +19,7 @@ def main() -> None:
     design.add_argument("--port", type=int, default=8765)
     design.add_argument("--no-open", action="store_true", help="Print the URL without opening a browser")
     for name, help_text in (("check", "Validate a YAML definition"), ("run", "Run a machine"),
-                            ("graph", "Render a YAML machine to SVG or DOT"),
+                            ("graph", "Render a YAML machine to SVG, PNG, or DOT"),
                             ("table", "Export transitions to LaTeX and optional A4 PNG pages")):
         cmd = commands.add_parser(name, help=help_text)
         cmd.add_argument("machine", nargs="?", type=Path)
@@ -31,7 +31,13 @@ def main() -> None:
         if name == "graph":
             cmd.add_argument("--output", default="output/machine.svg")
             cmd.add_argument("--split", action="store_true",
-                             help="Write an overview plus one SVG per module into the --output directory")
+                             help="Write an overview plus one image per module into the --output directory")
+            cmd.add_argument("--format", choices=("svg", "png", "dot"),
+                             help="File type for --split (default: svg); otherwise taken from --output")
+            cmd.add_argument("--dpi", type=int, default=300,
+                             help="PNG resolution, 72–1200 DPI (default: 300)")
+            cmd.add_argument("--transparent", action="store_true",
+                             help="PNG with a transparent background instead of white")
         if name == "table":
             cmd.add_argument("--output", help="Output path (extension must match format)")
             cmd.add_argument("--format", choices=("csv", "image", "tex"))
@@ -100,7 +106,8 @@ def main() -> None:
                 print(json.dumps(result["configuration"], indent=2))
             elif args.command == "graph":
                 from tm_builder.export import export_diagram
-                print(export_diagram(definition, Path(args.output), split=args.split))
+                print(export_diagram(definition, Path(args.output), split=args.split, format=args.format,
+                                     dpi=args.dpi, transparent=args.transparent))
             elif args.command == "table":
                 from tm_builder.table import export_table
                 format = args.format or (None if args.output else "image")

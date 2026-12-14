@@ -140,4 +140,21 @@ class IDEViewerTests(unittest.TestCase):
             dot = export_diagram(definition, Path(directory) / 'copy.dot')
             self.assertIn('state_0 -> state_1', dot.read_text())
             with self.assertRaises(ValueError):
-                export_diagram(definition, Path(directory) / 'copy.png')
+                export_diagram(definition, Path(directory) / 'copy.jpg')
+
+    def test_png_export_resolution_background_and_limits(self):
+        from PIL import Image
+        definition, _ = parse_definition(SOURCE)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            low = Image.open(export_diagram(definition, root / 'low.png', dpi=72))
+            high = Image.open(export_diagram(definition, root / 'high.png', dpi=216))
+            self.assertEqual(low.format, 'PNG')
+            self.assertEqual(high.size, (low.width * 3, low.height * 3))
+            self.assertEqual(high.convert('RGBA').getpixel((0, 0)), (255, 255, 255, 255))
+            clear = Image.open(export_diagram(definition, root / 'clear.png', transparent=True))
+            self.assertEqual(clear.convert('RGBA').getpixel((0, 0))[3], 0)
+            with self.assertRaisesRegex(ValueError, 'DPI'):
+                export_diagram(definition, root / 'bad.png', dpi=5000)
+            files = export_diagram(definition, root / 'modules', split=True, format='png')
+            self.assertTrue(list(files.glob('00-Overview.png')))
